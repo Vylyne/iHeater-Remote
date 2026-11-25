@@ -64,8 +64,10 @@ setup mode it shows a QR code a phone scans to join the setup network.
 3. Our own small SSD1306 driver and a built-in font. Least flash, but more
    code to own, and SH1106 would be extra work later.
 
-The owner chose U8g2. The QR code comes from ricmoo/QRCode (about 5 KB),
-which is a small C encoder with no dependencies.
+The owner chose U8g2. The QR code comes from the framework's own
+`esp_qrcode` component (Nayuki's qrcodegen), already in Arduino-ESP32 3.x.
+(ricmoo/QRCode was the first pick, but its `qrcode.h` clashes with that
+component's header.)
 
 ## The design
 
