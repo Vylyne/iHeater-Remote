@@ -226,4 +226,30 @@ DisplayView buildDisplayView(const DisplayInput &in) {
   return v;
 }
 
+bool meaningfulChange(const DisplayView &before, const DisplayView &after) {
+  if (before.screen != after.screen) return true;
+  const size_t rows = before.screen == Screen::Status ? 2 : 4;
+  for (size_t i = 0; i < rows; ++i)
+    if (strcmp(before.lines[i], after.lines[i]) != 0) return true;
+  if (before.screen == Screen::Status) return before.lastLine != after.lastLine;
+  return before.showQr != after.showQr;
+}
+
+void BurnInGuard::start(uint32_t nowMs) {
+  startMs_ = nowMs;
+  changeMs_ = nowMs;
+}
+
+void BurnInGuard::noteMeaningfulChange(uint32_t nowMs) { changeMs_ = nowMs; }
+
+bool BurnInGuard::dimmed(uint32_t nowMs) const { return nowMs - changeMs_ >= kDimAfterMs; }
+
+ShiftOffset BurnInGuard::offset(uint32_t nowMs) const {
+  // Right along the top, back along the row below, so each step moves 1 px.
+  static const ShiftOffset kCycle[] = {{0, 0}, {1, 0}, {2, 0}, {3, 0},
+                                       {3, 1}, {2, 1}, {1, 1}, {0, 1}};
+  const uint32_t step = (nowMs - startMs_) / kShiftPeriodMs;
+  return kCycle[step % (sizeof kCycle / sizeof kCycle[0])];
+}
+
 }  // namespace iheaterlink::policy

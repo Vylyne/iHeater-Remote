@@ -93,4 +93,31 @@ struct DisplayView {
 // Screen order, first match: Fault, Setup, Pairing, Status.
 DisplayView buildDisplayView(const DisplayInput &in);
 
+// Burn-in care: the image steps through a small offset cycle every
+// kShiftPeriodMs, and the screen dims after kDimAfterMs with no meaningful
+// change. It never turns off.
+constexpr uint32_t kShiftPeriodMs = 60000;
+constexpr uint32_t kDimAfterMs = 300000;
+
+struct ShiftOffset {
+  uint8_t dx, dy;
+};
+
+// Status: the screen, rows 0 and 1 and the kind of last row count; the air
+// temperature, signal bars and a timer counting down do not. Other screens:
+// the screen or any row.
+bool meaningfulChange(const DisplayView &before, const DisplayView &after);
+
+class BurnInGuard {
+ public:
+  void start(uint32_t nowMs);  // the first frame
+  void noteMeaningfulChange(uint32_t nowMs);
+  bool dimmed(uint32_t nowMs) const;
+  ShiftOffset offset(uint32_t nowMs) const;  // wrap-safe
+
+ private:
+  uint32_t startMs_ = 0;
+  uint32_t changeMs_ = 0;
+};
+
 }  // namespace iheaterlink::policy

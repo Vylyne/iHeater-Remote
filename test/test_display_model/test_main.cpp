@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <string.h>
 #include <unity.h>
 
@@ -287,6 +288,92 @@ void test_pairing_screen() {
   assertRows(v, "NOT PAIRED", "Klipper needs", "remote_token:", "ABCD-2345");
 }
 
+// --- burn-in ---
+
+DisplayView statusWith(const char *air, uint8_t bars, const char *last, LastLine kind) {
+  DisplayView v = buildDisplayView(base());
+  snprintf(v.lines[2], kLineChars, "%s", air);
+  v.bars = bars;
+  snprintf(v.lines[3], kLineChars, "%s", last);
+  v.lastLine = kind;
+  return v;
+}
+
+void test_meaningful_ignores_air_bars_timer() {
+  const DisplayView a = statusWith("Air 47\xC2\xB0" "C", 3, "23m left", LastLine::Timer);
+  const DisplayView b = statusWith("Air 48\xC2\xB0" "C", 2, "22m left", LastLine::Timer);
+  TEST_ASSERT_FALSE(meaningfulChange(a, b));
+}
+
+void test_meaningful_heating_change() {
+  DisplayInput in = base();
+  const DisplayView a = buildDisplayView(in);
+  in.heating = true;
+  in.targetC = 55;
+  TEST_ASSERT_TRUE(meaningfulChange(a, buildDisplayView(in)));
+}
+
+void test_meaningful_lastline_kind() {
+  const DisplayView a = statusWith("", 3, "192.168.81.77", LastLine::Ip);
+  const DisplayView b = statusWith("", 3, "Klipper: connecting", LastLine::Klipper);
+  TEST_ASSERT_TRUE(meaningfulChange(a, b));
+}
+
+void test_meaningful_source_change() {
+  DisplayInput in = base();
+  in.klipperSource = true;
+  in.klipper = KlipperLink::Ready;
+  const DisplayView a = buildDisplayView(in);
+  in.overrideActive = true;
+  TEST_ASSERT_TRUE(meaningfulChange(a, buildDisplayView(in)));
+}
+
+void test_meaningful_screen_change() {
+  TEST_ASSERT_TRUE(meaningfulChange(buildDisplayView(base()), buildDisplayView(faulted())));
+}
+
+void test_meaningful_fault_rows() {
+  DisplayInput in = faulted();
+  const DisplayView a = buildDisplayView(in);
+  in.clearsLeft = 0;
+  TEST_ASSERT_TRUE(meaningfulChange(a, buildDisplayView(in)));
+  TEST_ASSERT_FALSE(meaningfulChange(a, buildDisplayView(faulted())));
+}
+
+void assertOffset(const BurnInGuard &g, uint32_t now, uint8_t dx, uint8_t dy) {
+  const ShiftOffset o = g.offset(now);
+  TEST_ASSERT_EQUAL_UINT8(dx, o.dx);
+  TEST_ASSERT_EQUAL_UINT8(dy, o.dy);
+}
+
+void test_burnin_shift_cycle() {
+  BurnInGuard g;
+  g.start(0);
+  assertOffset(g, 59999, 0, 0);
+  assertOffset(g, 60000, 1, 0);
+  assertOffset(g, 4 * 60000, 3, 1);
+  assertOffset(g, 7 * 60000, 0, 1);
+  assertOffset(g, 8 * 60000, 0, 0);
+}
+
+void test_burnin_dims_after_5_min() {
+  BurnInGuard g;
+  g.start(0);
+  TEST_ASSERT_FALSE(g.dimmed(299999));
+  TEST_ASSERT_TRUE(g.dimmed(300000));
+  g.noteMeaningfulChange(300000);
+  TEST_ASSERT_FALSE(g.dimmed(300001));
+}
+
+void test_burnin_wraps() {
+  BurnInGuard g;
+  const uint32_t start = 0xFFFFF000u;
+  g.start(start);
+  TEST_ASSERT_TRUE(g.dimmed(start + 300000u));  // wrapped past zero
+  TEST_ASSERT_FALSE(g.dimmed(start + 299999u));
+  assertOffset(g, start + 60000u, 1, 0);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_payload_open_network);
@@ -318,5 +405,14 @@ int main(int, char **) {
   RUN_TEST(test_setup_no_fit_shows_text);
   RUN_TEST(test_setup_beats_pairing);
   RUN_TEST(test_pairing_screen);
+  RUN_TEST(test_meaningful_ignores_air_bars_timer);
+  RUN_TEST(test_meaningful_heating_change);
+  RUN_TEST(test_meaningful_lastline_kind);
+  RUN_TEST(test_meaningful_source_change);
+  RUN_TEST(test_meaningful_screen_change);
+  RUN_TEST(test_meaningful_fault_rows);
+  RUN_TEST(test_burnin_shift_cycle);
+  RUN_TEST(test_burnin_dims_after_5_min);
+  RUN_TEST(test_burnin_wraps);
   return UNITY_END();
 }
