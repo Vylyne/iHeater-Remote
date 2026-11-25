@@ -53,6 +53,7 @@ struct DisplayInput {
   const char *apSsid = "";
   const char *apPassword = "";  // IHEATER_AP_PASSWORD
   const char *apIp = "";
+  bool qrFailed = false;  // the driver could not encode the QR: show the text layout
   bool wifiUp = false;  // station joined
   int rssiDbm = 0;
   const char *ip = "";

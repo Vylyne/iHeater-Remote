@@ -135,7 +135,7 @@ void buildFault(const DisplayInput &in, DisplayView &v) {
 void buildSetup(const DisplayInput &in, DisplayView &v) {
   v.screen = Screen::Setup;
   const size_t n = wifiQrPayload(in.apSsid, in.apPassword, v.qrPayload, sizeof v.qrPayload);
-  v.showQr = wifiQrFits(n);
+  v.showQr = !in.qrFailed && wifiQrFits(n);
   if (!v.showQr) v.qrPayload[0] = '\0';
   setRow(v, 1, in.apSsid);
   if (v.showQr) {

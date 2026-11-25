@@ -5,6 +5,7 @@
 #include "standalone/DiagPage.h"
 #include "standalone/EventFeed.h"
 #include "standalone/MoonrakerLink.h"
+#include "standalone/OledDisplay.h"
 #include "standalone/RemoteDashboard.h"
 #include "standalone/RemoteSettings.h"
 #include "standalone/StatusSocket.h"
@@ -125,6 +126,7 @@ OutputKind s_outputKind = OutputKind::Pulse;
 RemoteSettings s_settings;
 policy::KlipperOverride s_override;
 MoonrakerLink s_moonraker;
+OledDisplay s_display;
 // The web login. These tables aren't locked: WebServer handlers run in loop().
 AuthSettings s_auth;
 policy::SessionTable s_sessions;
@@ -1081,6 +1083,57 @@ void fillIheaterJson(JsonObject out) {
     out["rangeEmpty"] = view.rangeEmpty;
   }
   fillRegsJson(out, view);
+}
+
+// What the OLED shows, from the state statusJson() reads. The strings are
+// statics: they must outlive OledDisplay::update.
+policy::DisplayInput displayInput() {
+  static String ip;
+  static char token[policy::kPairTokenLen + 2];
+  policy::DisplayInput in;
+  ip = localIpString();
+  in.apMode = s_apMode;
+  in.apSsid = s_apSsid.c_str();
+  in.apPassword = IHEATER_AP_PASSWORD;
+  in.apIp = ip.c_str();
+  in.wifiUp = !s_apMode && WiFi.status() == WL_CONNECTED;
+  in.rssiDbm = wifiRssi();
+  in.ip = ip.c_str();
+  in.klipperSource = klipperSource();
+  in.overrideActive = s_override.active();
+  const char *state = s_moonraker.stateString();
+  in.klipper = strcmp(state, "ready") == 0              ? policy::KlipperLink::Ready
+               : strcmp(state, "klippy-not-ready") == 0 ? policy::KlipperLink::NotReady
+                                                         : policy::KlipperLink::Connecting;
+  in.unpaired = s_moonraker.unpaired();
+  policy::formatPairToken(s_settings.pairToken.c_str(), token);
+  in.pairToken = token;
+  const auto output = s_output->getLastCommand();
+  in.heating = output.mode == ControllerOutputMode::TargetTemperature;
+  in.targetC = static_cast<int>(lroundf(output.targetTempC));
+  in.timerActive = s_mode != 0 && s_timerOffAtMs != 0;
+  in.timerRemainingS = timerRemainingSeconds();
+  if (s_outputKind == OutputKind::Uart) {
+    const UartLinkView view = s_uart.view();
+    if (view.hasSnapshot) {
+      const policy::IheaterSnapshot &s = view.snap;
+      in.airT10 = s.airT10;
+      in.hasFault = s.activeFault != 0;
+      in.faultName = policy::faultName(s.activeFault);  // a static string
+      in.clear = view.clear;
+      in.clearAllowed = s.activeFault < 16 && ((s.clearAllowMask >> s.activeFault) & 1u) != 0;
+      in.clearsLeft = s.clearsLeft;
+    }
+    if (s_uart.flashBusy()) {
+      in.update = policy::UpdateKind::Iheater;
+      in.updatePct = view.flashRunning ? static_cast<int>(view.flash.progressPermille / 10) : -1;
+    }
+  }
+  if (s_otaActive) {
+    in.update = policy::UpdateKind::Remote;
+    in.updatePct = -1;
+  }
+  return in;
 }
 
 String statusJson() {
@@ -2762,6 +2815,7 @@ void setup() {
     writeLed(false);
   }
   pinMode(IHEATER_BOOT_BUTTON_PIN, INPUT_PULLUP);
+  s_display.begin();  // optional: without a display it logs once and stays off
 
   s_outputKind = loadOutputKind();
   feedBeginConsole(s_outputKind == OutputKind::Uart ? &s_uart : nullptr);
@@ -2842,6 +2896,8 @@ void loop() {
   updateEventTracker();
   updateIheaterImageHousekeeping();
   updateHeapLog();
+  if (s_display.due(millis()))
+    s_display.update(displayInput(), millis());
   pushStatusIfChanged();
   delay(2);
 }

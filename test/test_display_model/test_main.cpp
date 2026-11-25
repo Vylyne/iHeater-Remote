@@ -270,6 +270,16 @@ void test_setup_no_fit_shows_text() {
              "0123456789012345678901234567890123456789");
 }
 
+void test_setup_qr_failed_shows_text() {
+  DisplayInput in = setupMode();
+  in.apPassword = "hunter22";
+  in.qrFailed = true;
+  const DisplayView v = buildDisplayView(in);
+  TEST_ASSERT_FALSE(v.showQr);
+  TEST_ASSERT_EQUAL_STRING("", v.qrPayload);
+  assertRows(v, "Join the Wi-Fi", "iHeater Remote 1A2B", "Password:", "hunter22");
+}
+
 void test_setup_beats_pairing() {
   DisplayInput in = setupMode();
   in.klipperSource = true;
@@ -403,6 +413,7 @@ int main(int, char **) {
   RUN_TEST(test_fault_beats_setup);
   RUN_TEST(test_setup_qr);
   RUN_TEST(test_setup_no_fit_shows_text);
+  RUN_TEST(test_setup_qr_failed_shows_text);
   RUN_TEST(test_setup_beats_pairing);
   RUN_TEST(test_pairing_screen);
   RUN_TEST(test_meaningful_ignores_air_bars_timer);

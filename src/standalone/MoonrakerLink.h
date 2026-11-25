@@ -36,6 +36,8 @@ class MoonrakerLink {
   void loop();  // call every loop() pass
   bool healthy() const;
   const char *stateString() const;  // disconnected/connecting/klippy-not-ready/ready
+  // Connected, and discovery found no heater with this Remote's token.
+  bool unpaired() const { return socketUp_ && phase_ == Phase::Unpaired; }
   const String &heaterObject() const;
   const String &lastError() const;
   // The Moonraker host's IPv4 address in the policy's byte order (a<<24|...),
