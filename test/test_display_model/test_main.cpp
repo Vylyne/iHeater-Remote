@@ -101,6 +101,192 @@ void test_wrap_empty() {
   TEST_ASSERT_EQUAL_UINT32(0, wrapText(nullptr, 21, lines, 2));
 }
 
+// --- screen model ---
+
+DisplayInput base() {
+  DisplayInput in;
+  in.wifiUp = true;
+  in.rssiDbm = -60;
+  in.ip = "192.168.81.77";
+  return in;
+}
+
+void assertRows(const DisplayView &v, const char *a, const char *b, const char *c, const char *d) {
+  TEST_ASSERT_EQUAL_STRING(a, v.lines[0]);
+  TEST_ASSERT_EQUAL_STRING(b, v.lines[1]);
+  TEST_ASSERT_EQUAL_STRING(c, v.lines[2]);
+  TEST_ASSERT_EQUAL_STRING(d, v.lines[3]);
+}
+
+void test_status_manual_off() {
+  const DisplayView v = buildDisplayView(base());
+  TEST_ASSERT_EQUAL(Screen::Status, v.screen);
+  assertRows(v, "MANUAL", "Off", "", "192.168.81.77");
+  TEST_ASSERT_EQUAL_UINT8(3, v.bars);
+  TEST_ASSERT_EQUAL(LastLine::Ip, v.lastLine);
+}
+
+void test_status_heating_with_air() {
+  DisplayInput in = base();
+  in.heating = true;
+  in.targetC = 55;
+  in.airT10 = 475;
+  const DisplayView v = buildDisplayView(in);
+  TEST_ASSERT_EQUAL_STRING("Heating to 55\xC2\xB0" "C", v.lines[1]);
+  TEST_ASSERT_EQUAL_STRING("Air 48\xC2\xB0" "C", v.lines[2]);
+}
+
+void test_status_air_rounds_negative() {
+  DisplayInput in = base();
+  in.airT10 = -15;
+  TEST_ASSERT_EQUAL_STRING("Air -2\xC2\xB0" "C", buildDisplayView(in).lines[2]);
+}
+
+void test_status_override_label() {
+  DisplayInput in = base();
+  in.klipperSource = true;
+  in.klipper = KlipperLink::Ready;
+  in.overrideActive = true;
+  TEST_ASSERT_EQUAL_STRING("OVERRIDE", buildDisplayView(in).lines[0]);
+}
+
+void test_status_klipper_label() {
+  DisplayInput in = base();
+  in.klipperSource = true;
+  in.klipper = KlipperLink::Ready;
+  const DisplayView v = buildDisplayView(in);
+  TEST_ASSERT_EQUAL_STRING("KLIPPER", v.lines[0]);
+  TEST_ASSERT_EQUAL_STRING("192.168.81.77", v.lines[3]);
+}
+
+void test_status_wifi_down_replaces_ip() {
+  DisplayInput in = base();
+  in.wifiUp = false;
+  const DisplayView v = buildDisplayView(in);
+  TEST_ASSERT_EQUAL_STRING("Wi-Fi: reconnecting", v.lines[3]);
+  TEST_ASSERT_EQUAL_UINT8(0, v.bars);
+  TEST_ASSERT_EQUAL(LastLine::Wifi, v.lastLine);
+}
+
+void test_status_klipper_not_ready() {
+  DisplayInput in = base();
+  in.klipperSource = true;
+  in.klipper = KlipperLink::NotReady;
+  DisplayView v = buildDisplayView(in);
+  TEST_ASSERT_EQUAL_STRING("Klipper: not ready", v.lines[3]);
+  TEST_ASSERT_EQUAL(LastLine::Klipper, v.lastLine);
+  in.klipper = KlipperLink::Connecting;
+  TEST_ASSERT_EQUAL_STRING("Klipper: connecting", buildDisplayView(in).lines[3]);
+}
+
+void test_status_timer_formats() {
+  DisplayInput in = base();
+  in.timerActive = true;
+  in.timerRemainingS = 5000;
+  DisplayView v = buildDisplayView(in);
+  TEST_ASSERT_EQUAL_STRING("1h 23m left", v.lines[3]);
+  TEST_ASSERT_EQUAL(LastLine::Timer, v.lastLine);
+  in.timerRemainingS = 1380;
+  TEST_ASSERT_EQUAL_STRING("23m left", buildDisplayView(in).lines[3]);
+  in.timerRemainingS = 45;
+  TEST_ASSERT_EQUAL_STRING("45s left", buildDisplayView(in).lines[3]);
+}
+
+void test_status_update_beats_everything() {
+  DisplayInput in = base();
+  in.wifiUp = false;
+  in.update = UpdateKind::Remote;
+  DisplayView v = buildDisplayView(in);
+  TEST_ASSERT_EQUAL_STRING("Updating Remote", v.lines[3]);
+  TEST_ASSERT_EQUAL(LastLine::Update, v.lastLine);
+  in.update = UpdateKind::Iheater;
+  in.updatePct = 42;
+  TEST_ASSERT_EQUAL_STRING("Updating iHeater 42%", buildDisplayView(in).lines[3]);
+}
+
+DisplayInput faulted() {
+  DisplayInput in = base();
+  in.hasFault = true;
+  in.faultName = "heater over-temperature";
+  return in;
+}
+
+void test_fault_screen_rows() {
+  const DisplayView v = buildDisplayView(faulted());
+  TEST_ASSERT_EQUAL(Screen::Fault, v.screen);
+  assertRows(v, "FAULT", "heater", "over-temperature", "Clearing when safe");
+}
+
+void test_fault_hint_order() {
+  DisplayInput in = faulted();
+  in.clear = ClearPhase::AwaitRestart;
+  in.clearAllowed = false;
+  TEST_ASSERT_EQUAL_STRING("Waiting for the iHeater to restart", buildDisplayView(in).lines[3]);
+  in.clear = ClearPhase::Blocked;
+  TEST_ASSERT_EQUAL_STRING("Could not erase it: power-cycle the iHeater",
+                           buildDisplayView(in).lines[3]);
+  in.clear = ClearPhase::Idle;
+  in.clearsLeft = 0;
+  TEST_ASSERT_EQUAL_STRING("Needs MODE at power-on", buildDisplayView(in).lines[3]);
+  in.clearAllowed = true;
+  TEST_ASSERT_EQUAL_STRING("No remote clears left: power-cycle the iHeater",
+                           buildDisplayView(in).lines[3]);
+  in.clearsLeft = 2;
+  TEST_ASSERT_EQUAL_STRING("Clearing when safe", buildDisplayView(in).lines[3]);
+}
+
+DisplayInput setupMode() {
+  DisplayInput in = base();
+  in.wifiUp = false;
+  in.apMode = true;
+  in.apSsid = "iHeater Remote 1A2B";
+  in.apIp = "192.168.4.1";
+  return in;
+}
+
+void test_fault_beats_setup() {
+  DisplayInput in = setupMode();
+  in.hasFault = true;
+  in.faultName = "air thermistor open";
+  TEST_ASSERT_EQUAL(Screen::Fault, buildDisplayView(in).screen);
+}
+
+void test_setup_qr() {
+  const DisplayView v = buildDisplayView(setupMode());
+  TEST_ASSERT_EQUAL(Screen::Setup, v.screen);
+  TEST_ASSERT_TRUE(v.showQr);
+  TEST_ASSERT_EQUAL_STRING("WIFI:T:nopass;S:iHeater Remote 1A2B;;", v.qrPayload);
+  assertRows(v, "Scan to join", "iHeater Remote 1A2B", "", "192.168.4.1");
+}
+
+void test_setup_no_fit_shows_text() {
+  DisplayInput in = setupMode();
+  in.apPassword = "0123456789012345678901234567890123456789";
+  const DisplayView v = buildDisplayView(in);
+  TEST_ASSERT_EQUAL(Screen::Setup, v.screen);
+  TEST_ASSERT_FALSE(v.showQr);
+  assertRows(v, "Join the Wi-Fi", "iHeater Remote 1A2B", "Password:",
+             "0123456789012345678901234567890123456789");
+}
+
+void test_setup_beats_pairing() {
+  DisplayInput in = setupMode();
+  in.klipperSource = true;
+  in.unpaired = true;
+  in.pairToken = "ABCD-2345";
+  TEST_ASSERT_EQUAL(Screen::Setup, buildDisplayView(in).screen);
+}
+
+void test_pairing_screen() {
+  DisplayInput in = base();
+  in.klipperSource = true;
+  in.unpaired = true;
+  in.pairToken = "ABCD-2345";
+  const DisplayView v = buildDisplayView(in);
+  TEST_ASSERT_EQUAL(Screen::Pairing, v.screen);
+  assertRows(v, "NOT PAIRED", "Klipper needs", "remote_token:", "ABCD-2345");
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_payload_open_network);
@@ -116,5 +302,21 @@ int main(int, char **) {
   RUN_TEST(test_wrap_truncates_to_max_lines);
   RUN_TEST(test_wrap_cuts_long_word);
   RUN_TEST(test_wrap_empty);
+  RUN_TEST(test_status_manual_off);
+  RUN_TEST(test_status_heating_with_air);
+  RUN_TEST(test_status_air_rounds_negative);
+  RUN_TEST(test_status_override_label);
+  RUN_TEST(test_status_klipper_label);
+  RUN_TEST(test_status_wifi_down_replaces_ip);
+  RUN_TEST(test_status_klipper_not_ready);
+  RUN_TEST(test_status_timer_formats);
+  RUN_TEST(test_status_update_beats_everything);
+  RUN_TEST(test_fault_screen_rows);
+  RUN_TEST(test_fault_hint_order);
+  RUN_TEST(test_fault_beats_setup);
+  RUN_TEST(test_setup_qr);
+  RUN_TEST(test_setup_no_fit_shows_text);
+  RUN_TEST(test_setup_beats_pairing);
+  RUN_TEST(test_pairing_screen);
   return UNITY_END();
 }

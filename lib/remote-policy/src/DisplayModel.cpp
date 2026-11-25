@@ -1,5 +1,6 @@
 #include "DisplayModel.h"
 
+#include <stdio.h>
 #include <string.h>
 
 namespace iheaterlink::policy {
@@ -97,6 +98,132 @@ size_t wrapText(const char *text, size_t width, char out[][kLineChars], size_t m
     ++used;
   }
   return used;
+}
+
+namespace {
+
+const char *orEmpty(const char *s) { return s == nullptr ? "" : s; }
+
+void setRow(DisplayView &v, size_t row, const char *text) {
+  snprintf(v.lines[row], kLineChars, "%s", orEmpty(text));
+}
+
+// Whole degrees from tenths, half away from zero.
+int roundT10(int16_t t10) {
+  const int t = t10;
+  return t >= 0 ? (t + 5) / 10 : -((-t + 5) / 10);
+}
+
+const char *faultHint(const DisplayInput &in) {
+  if (in.clear == ClearPhase::AwaitRestart) return "Waiting for the iHeater to restart";
+  if (in.clear == ClearPhase::Blocked) return "Could not erase it: power-cycle the iHeater";
+  if (!in.clearAllowed) return "Needs MODE at power-on";
+  if (in.clearsLeft == 0) return "No remote clears left: power-cycle the iHeater";
+  return "Clearing when safe";
+}
+
+void buildFault(const DisplayInput &in, DisplayView &v) {
+  v.screen = Screen::Fault;
+  setRow(v, 0, "FAULT");
+  char rows[2][kLineChars] = {};
+  wrapText(orEmpty(in.faultName), kRowWidth, rows, 2);
+  setRow(v, 1, rows[0]);
+  setRow(v, 2, rows[1]);
+  setRow(v, 3, faultHint(in));
+}
+
+void buildSetup(const DisplayInput &in, DisplayView &v) {
+  v.screen = Screen::Setup;
+  const size_t n = wifiQrPayload(in.apSsid, in.apPassword, v.qrPayload, sizeof v.qrPayload);
+  v.showQr = wifiQrFits(n);
+  if (!v.showQr) v.qrPayload[0] = '\0';
+  setRow(v, 1, in.apSsid);
+  if (v.showQr) {
+    setRow(v, 0, "Scan to join");
+    setRow(v, 3, in.apIp);
+    return;
+  }
+  setRow(v, 0, "Join the Wi-Fi");
+  const char *pw = orEmpty(in.apPassword);
+  if (strlen(pw) >= 8) {  // under 8 characters the network is open
+    setRow(v, 2, "Password:");
+    setRow(v, 3, pw);
+  } else {
+    setRow(v, 3, in.apIp);
+  }
+}
+
+void buildPairing(const DisplayInput &in, DisplayView &v) {
+  v.screen = Screen::Pairing;
+  setRow(v, 0, "NOT PAIRED");
+  setRow(v, 1, "Klipper needs");
+  setRow(v, 2, "remote_token:");
+  setRow(v, 3, in.pairToken);
+}
+
+void updateRow(DisplayView &v, const char *what, int pct) {
+  if (pct >= 0)
+    snprintf(v.lines[3], kLineChars, "Updating %s %d%%", what, pct);
+  else
+    snprintf(v.lines[3], kLineChars, "Updating %s", what);
+}
+
+void buildLastLine(const DisplayInput &in, DisplayView &v) {
+  char *row = v.lines[3];
+  if (in.update == UpdateKind::Remote) {
+    v.lastLine = LastLine::Update;
+    updateRow(v, "Remote", in.updatePct);
+  } else if (in.update == UpdateKind::Iheater) {
+    v.lastLine = LastLine::Update;
+    updateRow(v, "iHeater", in.updatePct);
+  } else if (!in.wifiUp) {
+    v.lastLine = LastLine::Wifi;
+    setRow(v, 3, "Wi-Fi: reconnecting");
+  } else if (in.klipperSource && in.klipper != KlipperLink::Ready) {
+    v.lastLine = LastLine::Klipper;
+    setRow(v, 3,
+           in.klipper == KlipperLink::NotReady ? "Klipper: not ready" : "Klipper: connecting");
+  } else if (in.timerActive) {
+    v.lastLine = LastLine::Timer;
+    const unsigned long s = in.timerRemainingS;
+    if (s >= 3600)
+      snprintf(row, kLineChars, "%luh %lum left", s / 3600, (s % 3600) / 60);
+    else if (s >= 60)
+      snprintf(row, kLineChars, "%lum left", s / 60);
+    else
+      snprintf(row, kLineChars, "%lus left", s);
+  } else {
+    v.lastLine = LastLine::Ip;
+    setRow(v, 3, in.ip);
+  }
+}
+
+void buildStatus(const DisplayInput &in, DisplayView &v) {
+  v.screen = Screen::Status;
+  setRow(v, 0, !in.klipperSource ? "MANUAL" : in.overrideActive ? "OVERRIDE" : "KLIPPER");
+  if (in.heating)
+    snprintf(v.lines[1], kLineChars, "Heating to %d\xC2\xB0" "C", in.targetC);
+  else
+    setRow(v, 1, "Off");
+  if (in.airT10 != kNoReading)
+    snprintf(v.lines[2], kLineChars, "Air %d\xC2\xB0" "C", roundT10(in.airT10));
+  v.bars = rssiBars(in.rssiDbm, in.wifiUp);
+  buildLastLine(in, v);
+}
+
+}  // namespace
+
+DisplayView buildDisplayView(const DisplayInput &in) {
+  DisplayView v;
+  if (in.hasFault)
+    buildFault(in, v);
+  else if (in.apMode)
+    buildSetup(in, v);
+  else if (in.klipperSource && in.unpaired)
+    buildPairing(in, v);
+  else
+    buildStatus(in, v);
+  return v;
 }
 
 }  // namespace iheaterlink::policy
