@@ -1115,6 +1115,9 @@ policy::DisplayInput displayInput() {
   in.timerRemainingS = timerRemainingSeconds();
   if (s_outputKind == OutputKind::Uart) {
     const UartLinkView view = s_uart.view();
+    // The snapshot outlives the link; a restart or an update is expected.
+    in.iheaterLost = view.link == policy::LinkStatus::NoReply ||
+                     view.link == policy::LinkStatus::Waiting;
     if (view.hasSnapshot) {
       const policy::IheaterSnapshot &s = view.snap;
       in.airT10 = s.airT10;

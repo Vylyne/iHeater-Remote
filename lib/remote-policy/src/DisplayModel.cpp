@@ -179,6 +179,9 @@ void buildLastLine(const DisplayInput &in, DisplayView &v) {
   } else if (!in.wifiUp) {
     v.lastLine = LastLine::Wifi;
     setRow(v, 3, "Wi-Fi: reconnecting");
+  } else if (in.iheaterLost) {
+    v.lastLine = LastLine::Iheater;
+    setRow(v, 3, "iHeater: no reply");
   } else if (in.klipperSource && in.klipper != KlipperLink::Ready) {
     v.lastLine = LastLine::Klipper;
     setRow(v, 3,
@@ -205,7 +208,7 @@ void buildStatus(const DisplayInput &in, DisplayView &v) {
     snprintf(v.lines[1], kLineChars, "Heating to %d\xC2\xB0" "C", in.targetC);
   else
     setRow(v, 1, "Off");
-  if (in.airT10 != kNoReading)
+  if (in.airT10 != kNoReading && !in.iheaterLost)
     snprintf(v.lines[2], kLineChars, "Air %d\xC2\xB0" "C", roundT10(in.airT10));
   v.bars = rssiBars(in.rssiDbm, in.wifiUp);
   buildLastLine(in, v);
@@ -215,7 +218,7 @@ void buildStatus(const DisplayInput &in, DisplayView &v) {
 
 DisplayView buildDisplayView(const DisplayInput &in) {
   DisplayView v;
-  if (in.hasFault)
+  if (in.hasFault && !in.iheaterLost)  // a lost link's fault is stale
     buildFault(in, v);
   else if (in.apMode)
     buildSetup(in, v);

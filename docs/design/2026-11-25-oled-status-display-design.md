@@ -143,10 +143,12 @@ link) is shown on the status screen's last line, not as its own screen.
   press overrides Klipper) and Wi-Fi signal bars.
 - Line 2: `Off`, or `Heating → <target>°C`.
 - Line 3: measured air temperature on the UART link (no "UART" label); on
-  the pulse link, the line is blank.
+  the pulse link, or while the UART link gets no reply, the line is blank.
 - Line 4: what most needs saying, first match: Remote or iHeater update
-  progress; a Klipper problem (`Klipper: connecting`,
-  `Klipper: not ready`); timer remaining; otherwise the IP address.
+  progress; `Wi-Fi: reconnecting`; `iHeater: no reply` (UART link lost:
+  the last reading and any fault it held are stale, so neither is shown);
+  a Klipper problem (`Klipper: connecting`, `Klipper: not ready`); timer
+  remaining; otherwise the IP address.
 
 **Fault:**
 

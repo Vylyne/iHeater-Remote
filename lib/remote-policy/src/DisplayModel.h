@@ -44,7 +44,7 @@ enum class KlipperLink : uint8_t { Ready, Connecting, NotReady };
 enum class UpdateKind : uint8_t { None, Remote, Iheater };
 // What the status screen's last row says, for dimming: a change of kind is
 // meaningful, a timer counting down is not.
-enum class LastLine : uint8_t { Ip, Timer, Klipper, Wifi, Update };
+enum class LastLine : uint8_t { Ip, Timer, Klipper, Wifi, Update, Iheater };
 
 // The app's state as the display needs it. Pointers must stay valid until
 // buildDisplayView returns; null counts as "".
@@ -66,6 +66,8 @@ struct DisplayInput {
   int targetC = 0;
   int16_t airT10 = kNoReading;  // kNoReading on the pulse link or no snapshot
   bool hasFault = false;        // UART snapshot with an active fault
+  // The UART link gets no reply: the snapshot (air, fault) is stale.
+  bool iheaterLost = false;
   const char *faultName = "";
   ClearPhase clear = ClearPhase::Idle;
   bool clearAllowed = true;  // the dashboard's `allowed`

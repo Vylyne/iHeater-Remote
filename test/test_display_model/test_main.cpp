@@ -169,6 +169,40 @@ void test_status_wifi_down_replaces_ip() {
   TEST_ASSERT_EQUAL(LastLine::Wifi, v.lastLine);
 }
 
+void test_status_iheater_lost_hides_stale_reading() {
+  DisplayInput in = base();
+  in.airT10 = 480;
+  in.iheaterLost = true;
+  const DisplayView v = buildDisplayView(in);
+  TEST_ASSERT_EQUAL(Screen::Status, v.screen);
+  TEST_ASSERT_EQUAL_STRING("", v.lines[2]);
+  TEST_ASSERT_EQUAL_STRING("iHeater: no reply", v.lines[3]);
+  TEST_ASSERT_EQUAL(LastLine::Iheater, v.lastLine);
+}
+
+void test_iheater_lost_hides_stale_fault() {
+  DisplayInput in = base();
+  in.hasFault = true;
+  in.faultName = "air thermistor open";
+  in.iheaterLost = true;
+  TEST_ASSERT_EQUAL(Screen::Status, buildDisplayView(in).screen);
+}
+
+void test_wifi_down_beats_iheater_lost() {
+  DisplayInput in = base();
+  in.wifiUp = false;
+  in.iheaterLost = true;
+  TEST_ASSERT_EQUAL_STRING("Wi-Fi: reconnecting", buildDisplayView(in).lines[3]);
+}
+
+void test_iheater_lost_beats_klipper() {
+  DisplayInput in = base();
+  in.klipperSource = true;
+  in.klipper = KlipperLink::Connecting;
+  in.iheaterLost = true;
+  TEST_ASSERT_EQUAL_STRING("iHeater: no reply", buildDisplayView(in).lines[3]);
+}
+
 void test_status_klipper_not_ready() {
   DisplayInput in = base();
   in.klipperSource = true;
@@ -405,6 +439,10 @@ int main(int, char **) {
   RUN_TEST(test_status_override_label);
   RUN_TEST(test_status_klipper_label);
   RUN_TEST(test_status_wifi_down_replaces_ip);
+  RUN_TEST(test_status_iheater_lost_hides_stale_reading);
+  RUN_TEST(test_iheater_lost_hides_stale_fault);
+  RUN_TEST(test_wifi_down_beats_iheater_lost);
+  RUN_TEST(test_iheater_lost_beats_klipper);
   RUN_TEST(test_status_klipper_not_ready);
   RUN_TEST(test_status_timer_formats);
   RUN_TEST(test_status_update_beats_everything);
