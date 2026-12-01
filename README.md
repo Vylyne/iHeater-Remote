@@ -222,6 +222,14 @@ device cannot join a configured network, it starts an access point:
 iHeater Remote XXXX
 ```
 
+On a board with a screen, the setup network has a password. The screen
+shows it beside the QR code, and the QR code joins the network with it. The
+password stays the same, through restarts, until a 10 s BOOT hold renews it:
+the running setup network keeps its password, and the next time the setup
+network opens, a new one is made. Without a screen the setup network is open,
+because there is nowhere to show a password. A build that sets
+`IHEATER_AP_PASSWORD` (8 or more characters) uses that password instead.
+
 Open the web UI, enter the Wi-Fi SSID and password, and save. The device
 stores those credentials in ESP32 NVS, reboots, and then joins the LAN.
 
@@ -407,8 +415,8 @@ single-use challenge, so a listener can't replay a login. But the first
 password (or a change) sends a value that is equivalent to the password for
 this Remote, so someone on the network can capture enough to log in. Use
 HTTPS through nginx (below), or the Remote's own access point. An access
-point whose password is shorter than 8 characters is open, and anyone nearby
-can read what you send.
+point that is open (a Remote without a screen) lets anyone nearby read what
+you send.
 
 Sessions last 30 days of the Remote's running time, up to four at once (a
 fifth login replaces the oldest), and they survive a restart. They count
@@ -426,7 +434,9 @@ Hold BOOT for 10 seconds while the Remote is running. Heat still goes off at
 2 seconds, as before. The reset clears:
 
 - the password and all sessions;
-- header login and proxy-only mode.
+- header login and proxy-only mode;
+- the saved setup-network password: the running setup network keeps it, and
+  the next time the setup network opens, a new one is made.
 
 It keeps the Wi-Fi and Ethernet settings, the Klipper pairing, the trusted proxies and the automatic
 Moonraker entry. The LED stays on for 3 seconds to confirm. No restart is

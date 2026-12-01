@@ -7,6 +7,7 @@
 
 #include <NetConfig.h>
 #include <NetPolicy.h>
+#include <SetupPassword.h>
 
 namespace iheaterlink {
 namespace standalone {
@@ -53,6 +54,18 @@ class NetLink {
 
   ActiveLink active() const;
   bool setupApUp() const { return setupApUp_; }
+  // Tells the setup network whether a screen can show its password. Call
+  // before begin(); without a screen the network is open (unless the build
+  // sets IHEATER_AP_PASSWORD).
+  void setDisplayPresent(bool present) { displayPresent_ = present; }
+  // The password the running setup network uses; "" when it is open or down.
+  const char *setupPassword() const {
+    return setupApUp_ ? activeApPassword_.c_str() : "";
+  }
+  // Deletes the saved generated password (NVS key "ap-pass") and forgets the
+  // cached one. The running network keeps its password; the next time the
+  // setup network opens, a new one is made. True when the key is gone.
+  bool renewSetupPassword();
   bool staJoined() const;
   // True on the board with a W5500 (the S3); false on the C3.
   bool ethernetBuild() const {
@@ -102,6 +115,7 @@ class NetLink {
   void wifiReconnect();
   void wifiRetryFromSetupAp();
   void wifiStopSetupAp();
+  void ensureSetupPassword();
   void startAccessPoint();
 #if IHEATER_ETH_W5500
   void ethStart();
@@ -119,6 +133,11 @@ class NetLink {
   policy::NetMode mode_ = policy::NetMode::SetupAp;
   bool started_ = false;
   bool setupApUp_ = false;
+  bool displayPresent_ = false;
+  // The generated setup password, made or read once and kept until renewed.
+  char setupPassword_[policy::kSetupPasswordLen + 1] = "";
+  // The password the running setup network was started with; "" when open.
+  String activeApPassword_;
   bool joinLogged_ = false;  // the "joined" line has been printed for this boot
   int txPower_ = 0;
   String configuredSsid_;

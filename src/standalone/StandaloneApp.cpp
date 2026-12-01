@@ -55,10 +55,6 @@ namespace standalone {
 #define IHEATER_STATUS_LED_ACTIVE_LOW 1
 #endif
 
-#ifndef IHEATER_AP_PASSWORD
-#define IHEATER_AP_PASSWORD ""
-#endif
-
 namespace {
 
 constexpr uint8_t kMaxMode = 7;
@@ -1087,7 +1083,7 @@ policy::DisplayInput displayInput() {
 #endif
   in.apMode = s_net.setupApUp();
   in.apSsid = s_net.setupSsid().c_str();
-  in.apPassword = IHEATER_AP_PASSWORD;
+  in.apPassword = s_net.setupPassword();
   in.apIp = ip.c_str();
   in.wifiUp = !s_net.setupApUp() && s_net.staJoined();
   in.rssiDbm = s_net.rssi();
@@ -2327,7 +2323,7 @@ void handleAuthMe() {
   doc["user"] = s_req.user;
   doc["passwordSet"] = s_auth.passwordSet;
   // softAP() is called without a password unless it has at least 8 characters.
-  doc["apOpen"] = s_net.setupApUp() && strlen(IHEATER_AP_PASSWORD) < 8;
+  doc["apOpen"] = s_net.setupApUp() && strlen(s_net.setupPassword()) < 8;
   String out;
   serializeJson(doc, out);
   sendAuthJson(200, out);
@@ -2547,6 +2543,10 @@ void updateButton() {
       s_authResetDone = true;
       if (!resetAuth(s_auth, s_sessions))
         Serial.println("[AUTH] BOOT reset: could not clear the saved login; it will return at a restart");
+      if (s_net.renewSetupPassword())
+        Serial.println("[AUTH] BOOT reset: setup-network password renewed (applies after a restart)");
+      else
+        Serial.println("[AUTH] BOOT reset: could not renew the setup-network password");
       s_nonces.clear();
       s_lockout.clear();
       Serial.println("[AUTH] BOOT reset: password, sessions, header login and proxy-only cleared");
@@ -2875,6 +2875,7 @@ void setup() {
   // Unconditional: loadDeviceSettings() returns early on first boot, before
   // NVS exists. Only stored; the UART task uses it once a target is set.
   s_uart.setSetupRange(s_range);
+  s_net.setDisplayPresent(s_display.present());
   s_net.begin(s_txPower);  // starts the network and returns; the link comes up later
   // After NetLink::begin(): a first-boot pairing token needs esp_random() with
   // real entropy, which is the Wi-Fi radio, or on the Ethernet build (radio off)

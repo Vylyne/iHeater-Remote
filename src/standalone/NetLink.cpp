@@ -2,6 +2,7 @@
 
 #include <Preferences.h>
 #include <WiFi.h>
+#include <esp_random.h>
 #include <esp_system.h>
 #include <stdio.h>
 #include <string.h>
@@ -30,6 +31,7 @@ constexpr uint32_t kRssiSampleMs = 5000;
 const char *kPrefsNamespace = "iheater-remote";
 const char *kWifiSsidKey = "ssid";
 const char *kWifiPasswordKey = "pass";
+const char *kApPasswordKey = "ap-pass";
 
 #if IHEATER_ETH_W5500
 // Waveshare ESP32-S3-ETH wiring of the W5500 (SPI2).
@@ -450,6 +452,50 @@ void NetLink::wifiStopSetupAp() {
   setupApUp_ = false;
 }
 
+// Makes setupPassword_ ready: keeps the cached one, else reads the saved one,
+// else makes a new one and saves it. A corrupt saved value is replaced. A
+// failed save still leaves a usable password for this boot.
+void NetLink::ensureSetupPassword() {
+  if (policy::validSetupPassword(setupPassword_))
+    return;
+  setupPassword_[0] = '\0';
+
+  Preferences prefs;
+  if (prefs.begin(kPrefsNamespace, true)) {
+    const String saved = prefs.getString(kApPasswordKey, "");
+    prefs.end();
+    if (policy::validSetupPassword(saved.c_str())) {
+      strlcpy(setupPassword_, saved.c_str(), sizeof(setupPassword_));
+      return;
+    }
+  }
+
+  uint8_t bytes[32];
+  do {
+    esp_fill_random(bytes, sizeof(bytes));
+  } while (!policy::setupPasswordFromBytes(bytes, sizeof(bytes), setupPassword_));
+  setupPassword_[policy::kSetupPasswordLen] = '\0';
+
+  bool saved = false;
+  if (prefs.begin(kPrefsNamespace, false)) {
+    saved = prefs.putString(kApPasswordKey, setupPassword_) > 0;
+    prefs.end();
+  }
+  if (!saved)
+    Serial.println("[REMOTE] Setup password not saved; it will change at the next restart");
+}
+
+bool NetLink::renewSetupPassword() {
+  setupPassword_[0] = '\0';  // the running network keeps activeApPassword_
+  Preferences prefs;
+  if (!prefs.begin(kPrefsNamespace, false))
+    return false;
+  prefs.remove(kApPasswordKey);
+  const bool gone = !prefs.isKey(kApPasswordKey);
+  prefs.end();
+  return gone;
+}
+
 void NetLink::startAccessPoint() {
   uint64_t mac = ESP.getEfuseMac();
   char ssid[32];
@@ -457,20 +503,33 @@ void NetLink::startAccessPoint() {
            static_cast<unsigned>((mac >> 32) & 0xFFFF));
   setupSsid_ = ssid;
 
-  WiFi.mode(WIFI_AP);
+  WiFi.mode(WIFI_AP);  // the radio is on from here, so esp_random() is truly random
   WiFi.softAPConfig(kApIp, kApGateway, kApSubnet);
-  const char *password = IHEATER_AP_PASSWORD;
-  if (strlen(password) >= 8) {
+  const char *password = "";
+  switch (policy::chooseApSecurity(IHEATER_AP_PASSWORD, displayPresent_)) {
+    case policy::ApSecurity::BuildTime:
+      password = IHEATER_AP_PASSWORD;
+      break;
+    case policy::ApSecurity::Generated:
+      ensureSetupPassword();
+      password = setupPassword_;
+      break;
+    case policy::ApSecurity::Open:
+      break;
+  }
+  const bool secured = password[0] != '\0';
+  if (secured) {
     WiFi.softAP(ssid, password);
   } else {
     WiFi.softAP(ssid);
   }
+  activeApPassword_ = password;
   applyTxPower("remote-ap");
   setupApUp_ = true;
   dns_.start(kDnsPort, "*", kApIp);
 
-  Serial.printf("[REMOTE] AP SSID=%s IP=%s\n", ssid,
-                WiFi.softAPIP().toString().c_str());
+  Serial.printf("[REMOTE] AP SSID=%s IP=%s secured=%s\n", ssid,
+                WiFi.softAPIP().toString().c_str(), secured ? "yes" : "no");
   Serial.println("[REMOTE] Captive portal DNS started");
 }
 
