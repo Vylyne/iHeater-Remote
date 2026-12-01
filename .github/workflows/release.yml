@@ -10,13 +10,26 @@ permissions:
 
 jobs:
   build-release:
-    name: Build and publish firmware
+    name: Build and publish firmware (${{ matrix.board }})
     runs-on: ubuntu-latest
 
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - env: esp32c3-super-mini-remote
+            board: esp32c3-super-mini
+            chip: esp32c3
+            chipName: ESP32-C3
+          - env: esp32-s3-eth-remote
+            board: esp32-s3-eth
+            chip: esp32s3
+            chipName: ESP32-S3
+
     env:
-      PIO_ENV: esp32c3-super-mini-remote
+      PIO_ENV: ${{ matrix.env }}
       PRODUCT_NAME: iHeater-Remote
-      BOARD_NAME: esp32c3-super-mini
+      BOARD_NAME: ${{ matrix.board }}
 
     steps:
       - name: Check out repository
@@ -37,9 +50,9 @@ jobs:
             ~/.platformio/.cache
             ~/.platformio/packages
             ~/.platformio/platforms
-          key: platformio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+          key: platformio-${{ runner.os }}-${{ matrix.env }}-${{ hashFiles('platformio.ini') }}
           restore-keys: |
-            platformio-${{ runner.os }}-
+            platformio-${{ runner.os }}-${{ matrix.env }}-
 
       - name: Install PlatformIO
         run: python -m pip install --upgrade platformio pyserial
@@ -67,7 +80,7 @@ jobs:
           cp "$build_dir/firmware.bin" "$dist_dir/package/firmware.bin"
           cp "$boot_app0" "$dist_dir/package/boot_app0.bin"
 
-          python "$esptool" --chip esp32c3 merge_bin \
+          python "$esptool" --chip ${{ matrix.chip }} merge_bin \
             -o "$dist_dir/${base}-factory.bin" \
             0x0 "$dist_dir/package/bootloader.bin" \
             0x8000 "$dist_dir/package/partitions.bin" \
@@ -80,7 +93,7 @@ jobs:
             "version": "${tag#v}",
             "tag": "${tag}",
             "environment": "${PIO_ENV}",
-            "chip": "ESP32-C3",
+            "chip": "${{ matrix.chipName }}",
             "parts": [
               { "file": "bootloader.bin", "offset": "0x0" },
               { "file": "partitions.bin", "offset": "0x8000" },
@@ -116,7 +129,7 @@ jobs:
           Example with esptool:
 
           \`\`\`bash
-          esptool.py --chip esp32c3 --port /dev/tty.usbmodemXXXX write_flash 0x0 ${base}-factory.bin
+          esptool.py --chip ${{ matrix.chip }} --port /dev/tty.usbmodemXXXX write_flash 0x0 ${base}-factory.bin
           \`\`\`
 
           ### Web OTA Update
@@ -132,7 +145,7 @@ jobs:
           ## Assets
 
           - \`${base}-firmware.bin\`: app firmware image for web OTA, or manual flashing at offset \`0x10000\`.
-          - \`${base}-factory.bin\`: merged ESP32-C3 image for full serial flashing at offset \`0x0\`.
+          - \`${base}-factory.bin\`: merged ${{ matrix.chipName }} image for full serial flashing at offset \`0x0\`.
           - \`${base}-flash-bundle.zip\`: individual flash parts plus \`manifest.json\` offsets.
 
           ## After Flashing
@@ -150,7 +163,9 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" dist/*.bin dist/*.zip --clobber
           else
+            # The two board jobs run in parallel; if the other created the
+            # release first, upload to it instead.
             gh release create "$tag" dist/*.bin dist/*.zip \
               --title "iHeater Remote ${tag}" \
-              --notes-file dist/release-notes.md
+              --notes-file dist/release-notes.md               || gh release upload "$tag" dist/*.bin dist/*.zip --clobber
           fi

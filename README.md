@@ -125,6 +125,42 @@ pio run -e esp32c3-super-mini-remote -t upload --upload-port /dev/tty.usbmodem10
 
 Replace the upload port with the port for your board.
 
+## Waveshare ESP32-S3-ETH
+
+The same firmware also builds for the Waveshare ESP32-S3-ETH (16 MB flash,
+octal PSRAM, onboard WS2812 LED). This env runs as a Wi-Fi Remote.
+
+```bash
+pio run -e esp32-s3-eth-remote
+```
+
+| Job | Pin | Build flag |
+| --- | --- | --- |
+| iHeater UART TX | GPIO17 | `IHEATER_UART_TX_PIN=17` |
+| iHeater UART RX, and the pulse output (shared, as on the C3) | GPIO16 | `IHEATER_UART_RX_PIN=16`, `IHEATER_TRIGGER_OUTPUT_PIN=16` |
+| OLED SDA / SCL | GPIO1 / GPIO2 | `IHEATER_OLED_SDA_PIN=1`, `IHEATER_OLED_SCL_PIN=2` |
+| Button | GPIO0 (BOOT) | `IHEATER_BOOT_BUTTON_PIN=0` |
+| Status LED | GPIO21 (onboard WS2812) | `IHEATER_STATUS_LED_PIN=21` |
+
+The status LED flashes amber for the mode count and shows white for the
+solid acknowledgement, at low brightness.
+
+GPIO0 is a strapping pin: holding BOOT while the board powers up starts the
+ROM's USB download mode. That is useful for a first USB flash, and harmless
+otherwise. After the first flash, updates go over the web, so USB is rarely
+needed.
+
+Power advice:
+
+- Don't feed the internal 5 V into USB-C or VBUS. Feed VSYS through an
+  external Schottky diode (for example SS34).
+- Before trusting USB while the internal supply is on, power the board
+  through VSYS with USB unplugged and measure VBUS at the USB-C socket. Near
+  0 V means it is safe to plug USB in. About 5 V means use a USB cable or
+  isolator that blocks power.
+- Never feed the iHeater's own 5 V and the Remote's 5 V into the same 5 V
+  line at once.
+
 ## Releases
 
 Pushing a `v*` tag builds the public AP-fallback firmware and publishes a
@@ -135,7 +171,8 @@ git tag v1.1.0
 git push origin v1.1.0
 ```
 
-Release assets include the app firmware image, a merged ESP32-C3 factory
+Each release is built for both boards, and the files are named per board.
+Release assets include the app firmware image, a merged factory
 image, and a flash bundle with offsets for each binary part.
 
 Use the `*-firmware.bin` release asset for web OTA updates. The
@@ -172,8 +209,8 @@ Staying connected:
   every 2 minutes. Once it joins, it shuts down the access point and
   captive DNS. Each retry briefly disturbs devices connected to the access
   point.
-- **Transmit power** (Setup page): 8.5 dBm (default), 11, 13, 15, 17 or
-  19.5 dBm. Higher power can help a weak signal, but some ESP32-C3 Super
+- **Transmit power** (Setup page): 8.5, 11, 13, 15, 17 or 19.5 dBm. The
+  default is 8.5 dBm on the ESP32-C3 and 15 dBm on the ESP32-S3-ETH. Higher power can help a weak signal, but some ESP32-C3 Super
   Mini boards fail to connect above 8.5 dBm. Changing it restarts the
   device. The Setup page shows the current signal strength (RSSI) to judge
   the effect, and the status socket reports it as `wifiRssi`.
