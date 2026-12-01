@@ -504,6 +504,7 @@ void NetLink::ethStart() {
                                 toIpAddress(a.mask), a.dns ? toIpAddress(a.dns) : IPAddress());
     char text[16];
     policy::formatIpv4(a.ip, text);
+    ethStaticApplied_ = set;
     Serial.printf("[NET] Ethernet static address %s %s\n", text, set ? "set" : "not set");
   }
 }
