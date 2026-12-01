@@ -199,7 +199,13 @@ jobs:
 
           ## After Flashing
 
+          ### ESP32-C3 Super Mini
+
           If Wi-Fi is not configured, the device starts an \`iHeater Remote XXXX\` access point and serves the UI at \`http://192.168.4.1/\`. Wi-Fi credentials can be saved from the web UI.
+
+          ### Waveshare ESP32-S3-ETH
+
+          Ethernet comes first, and Wi-Fi is only a fallback. With a cable plugged in, the device takes an address from your DHCP server and serves the UI there; find it in your router's client list, or on the OLED if one is fitted. If Ethernet has no link or no address within about 20 seconds of power-up and no Wi-Fi network is saved, the device starts the \`iHeater Remote XXXX\` access point and serves the UI at \`http://192.168.4.1/\`. The access point opens only at power-up, and only when Ethernet has not worked since: once Ethernet has been up, losing it never opens the access point. To reach it, power-cycle the device with the cable unplugged. Wi-Fi credentials and the Ethernet address (DHCP or static) can be saved from the web UI.
           EOF
 
       - name: Publish GitHub Release

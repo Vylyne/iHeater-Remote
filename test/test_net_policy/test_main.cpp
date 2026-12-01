@@ -1,3 +1,5 @@
+#include <initializer_list>
+
 #include <unity.h>
 
 #include "NetPolicy.h"
@@ -217,6 +219,28 @@ void test_loss_timer_wraps() {
                    NetMode::Station);
 }
 
+// The 5 s return to Ethernet counts across a millis() wrap: from the setup
+// network and from the Wi-Fi station alike.
+void test_return_to_ethernet_wraps() {
+  for (const bool creds : {false, true}) {
+    NetPolicy p;
+    const uint32_t t0 = 0xFFFFFFFFu - 8000;
+    p.start(true, creds, t0);
+    run(p, down(creds), t0, t0 + 5000, 500);  // no cable: falls back at 5 s
+    TEST_ASSERT_TRUE(p.mode() == (creds ? NetMode::Station : NetMode::SetupAp));
+    NetInputs in = up();
+    in.hasCredentials = creds;
+    in.staJoined = creds;
+    const uint32_t upAt = static_cast<uint32_t>(0xFFFFFFFFu - 1000);  // 1 s before the wrap
+    p.update(in, upAt);
+    // 4999 ms later the counter has wrapped to 3998; one more millisecond is 5 s.
+    TEST_ASSERT_TRUE(run(p, in, upAt + 100, static_cast<uint32_t>(upAt + 4999), 100).mode !=
+                     NetMode::Ethernet);
+    TEST_ASSERT_TRUE(p.update(in, static_cast<uint32_t>(upAt + 5000)).mode == NetMode::Ethernet);
+    TEST_ASSERT_TRUE(p.ethernetEverUp());
+  }
+}
+
 // --- Ported from the test_wifi_* cases (no Ethernet) ---
 
 void test_c3_joined_none() {
@@ -305,6 +329,7 @@ int main(int, char **) {
   RUN_TEST(test_loss_station_never_opens_setup);
   RUN_TEST(test_setup_ap_stops_when_ethernet_returns);
   RUN_TEST(test_loss_timer_wraps);
+  RUN_TEST(test_return_to_ethernet_wraps);
   RUN_TEST(test_c3_joined_none);
   RUN_TEST(test_c3_reconnect_due_30s);
   RUN_TEST(test_c3_reconnect_not_due_29999);
