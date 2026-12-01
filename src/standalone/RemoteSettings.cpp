@@ -14,6 +14,7 @@ const char *kHostKey = "moon-host";
 const char *kPortKey = "moon-port";
 const char *kTlsKey = "moon-tls";
 const char *kKeyKey = "moon-key";
+const char *kAddrKey = "moon-addr";
 const char *kTokenKey = "pair-token";
 const char *kOutputKey = "output";
 
@@ -124,6 +125,7 @@ void loadRemoteSettings(RemoteSettings &out) {
     out.moon.tls = prefs.getBool(kTlsKey, false);
     out.moon.port = prefs.getUShort(kPortKey, 0);
     out.moon.apiKey = prefs.getString(kKeyKey, "");
+    out.moon.connectAddr = prefs.getULong(kAddrKey, 0);
     out.pairToken = prefs.getString(kTokenKey, "");
     prefs.end();
   }
@@ -149,6 +151,7 @@ bool saveSourceAndMoonraker(const RemoteSettings &s) {
   ok = (prefs.putUShort(kPortKey, s.moon.port) == 2) && ok;
   ok = (prefs.putBool(kTlsKey, s.moon.tls) == 1) && ok;
   ok = (prefs.putString(kKeyKey, s.moon.apiKey) == s.moon.apiKey.length()) && ok;
+  ok = (prefs.putULong(kAddrKey, s.moon.connectAddr) == 4) && ok;
   prefs.end();
   return ok;
 }

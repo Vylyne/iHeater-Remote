@@ -318,6 +318,20 @@ Web UI:
   connection (the port switches between 7125 and 443; TLS on port 7125 is
   rejected). The API key is write-only: a blank field keeps the stored key.
   Wi-Fi and source settings share the page without overwriting each other.
+- **Connect to address (optional)** sits under the host. Use it when the
+  Moonraker host name resolves elsewhere, or not at all, on the Remote's
+  network: for example a public name with a certificate, behind which the
+  printer also has a private address. The Remote then connects to that IPv4
+  address and still uses the host name for TLS, so the certificate is checked
+  against the name exactly as before. The certificate must chain to a root in
+  `src/standalone/MoonrakerCa.h`. The Remote doesn't check certificate dates,
+  so the private network needs neither internet access nor a clock. Only
+  lookups of the Moonraker host name are redirected; everything else uses DNS.
+  The field is for a host name, so a host that is an IP address with an
+  address here is refused when you save. Changing it reconnects the Remote and
+  clears the stored API key unless you re-enter it, as a changed host, port or
+  TLS setting does. The log line `[MOON] connecting` shows `via <address>`
+  while one is set.
 - **Pairing:** the Pairing card shows this Remote's token (`XXXX-XXXX`).
   Add it to your `[heater_iheater_remote]` section as `remote_token`
   ([klipper/README.md](klipper/README.md)); the Remote follows only the
@@ -513,7 +527,8 @@ the Setup page holds up to four IPv4 addresses. Add nginx's address there.
   the Remote's latest successful Moonraker connection is trusted too, so
   nginx on the printer host works with no setup. It is on by default, and a
   checkbox turns it off. It is trusted only while the source is Klipper, and
-  the Remote clears it if it can't resolve the Moonraker host. Proxy-only
+  the Remote clears it if it can't resolve the Moonraker host. With a
+  connect-to address set, this entry is that address. Proxy-only
   mode doesn't count this entry: type the proxy's address into the trusted
   list for that.
 - **nginx in Docker:** the peer is then the Docker bridge's gateway address,

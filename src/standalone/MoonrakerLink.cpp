@@ -5,6 +5,7 @@
 #include <AuthPolicy.h>
 #include <Network.h>
 
+#include "standalone/HostResolve.h"
 #include "standalone/MoonrakerCa.h"
 #include <UartRegisters.h>
 #include "version.h"
@@ -95,7 +96,10 @@ void MoonrakerLink::onUnpaired(UnpairedCallback cb) { unpairedCb_ = cb; }
 void MoonrakerLink::configure(const MoonrakerSettings &s,
                               const char *pairToken) {
   stop();
-  if (s.host != settings_.host || s.port != settings_.port || s.tls != settings_.tls)
+  // Before any lookup: an empty host (or no address) clears the override.
+  setHostOverride(s.host.c_str(), s.connectAddr);
+  if (s.host != settings_.host || s.port != settings_.port || s.tls != settings_.tls ||
+      s.connectAddr != settings_.connectAddr)
     connectedAddress_ = 0;
   settings_ = s;
   if (!policy::normalizePairToken(pairToken, token_)) token_[0] = '\0';
@@ -134,9 +138,16 @@ void MoonrakerLink::configure(const MoonrakerSettings &s,
   attemptConnected_ = false;
   disconnectRequested_ = false;
   running_ = true;
-  Serial.printf("[MOON] connecting %s://%s:%u%s key=%s\n",
+  char via[24] = "";
+  IPAddress literal;
+  if (settings_.connectAddr != 0 && !literal.fromString(settings_.host)) {
+    char text[16];
+    policy::formatIpv4(settings_.connectAddr, text);
+    snprintf(via, sizeof(via), " via %s", text);
+  }
+  Serial.printf("[MOON] connecting %s://%s:%u%s%s key=%s\n",
                 settings_.tls ? "wss" : "ws", settings_.host.c_str(),
-                static_cast<unsigned>(settings_.port), kPath,
+                static_cast<unsigned>(settings_.port), kPath, via,
                 settings_.apiKey.isEmpty() ? "no" : "yes");
 }
 

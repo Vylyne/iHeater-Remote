@@ -13,6 +13,7 @@ struct MoonrakerSettings {
   uint16_t port = 7125;
   bool tls = false;
   String apiKey;
+  uint32_t connectAddr = 0;  // policy byte order; 0 = none
 };
 
 // The Remote's own Moonraker client: one WebSocket (ws:// or certificate-
@@ -41,8 +42,8 @@ class MoonrakerLink {
   const String &heaterObject() const;
   const String &lastError() const;
   // The Moonraker host's IPv4 address in the policy's byte order (a<<24|...),
-  // or 0 when none is known. Cleared only when the host, port or TLS setting
-  // changes.
+  // or 0 when none is known. Cleared only when the host, port, TLS setting or
+  // connect-to address changes.
   uint32_t connectedAddress() const { return connectedAddress_; }
 
   // Sends the iHeater's readings to the Klipper plugin when one is due. Call

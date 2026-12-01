@@ -4,6 +4,7 @@
 #include "standalone/AuthStore.h"
 #include "standalone/DiagPage.h"
 #include "standalone/EventFeed.h"
+#include "standalone/HostResolve.h"
 #include "standalone/MoonrakerLink.h"
 #include "standalone/NetLink.h"
 #include "standalone/OledDisplay.h"
@@ -35,6 +36,7 @@
 #include <AuthState.h>
 #include <EventTracker.h>
 #include <FirmwareImage.h>
+#include <HostOverride.h>
 #include <KlipperOverride.h>
 #include <RemotePolicy.h>
 #include <WifiForm.h>
@@ -731,7 +733,7 @@ bool sameEthSettings(const EthSettings &a, const EthSettings &b) {
 void handleSetupPage() {
   if (captiveRedirectIfNeeded())
     return;
-  String page = R"HTML(<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><meta name=referrer content=same-origin><title>iHeater setup</title><style>:root{color-scheme:dark;--bg:#090d14;--p:#101722;--l:#29384b;--t:#eaf1fa;--m:#91a2b8;--a:#5ba9ff;font-family:system-ui,sans-serif}body{margin:0;background:var(--bg);color:var(--t)}main{max-width:620px;margin:auto;padding:24px 15px}.card{background:var(--p);border:1px solid var(--l);border-radius:12px;padding:16px;margin:14px 0}h1{font-size:23px}h2{font-size:15px;font-weight:650;margin:0 0 4px}label{display:grid;gap:6px;margin:12px 0;color:var(--m);font-size:13px}input,select,button{min-height:43px;border-radius:8px;border:1px solid #38506b;background:#0c131d;color:var(--t);font:inherit;padding:0 10px}button{background:#1d5d99;border-color:#69b4ff;font-weight:700;width:100%;margin-top:8px}.check{display:flex;align-items:center;gap:10px}.check input{min-height:0;width:18px;height:18px;margin:0;padding:0}.note{font-size:13px;line-height:1.45;color:var(--m)}a{color:var(--a)}</style><main><p><a href="/">← Dashboard</a></p><h1>Wi-Fi &amp; printer setup</h1><p class=note>Blank password and API key fields keep their stored values.</p><form method=post action="/api/setup"><section class=card><h2>Wi-Fi</h2><label>Network name<input name=ssid value="__SSID__" maxlength=32></label><label>Password <input name=password type=password placeholder="(unchanged)" maxlength=64></label><label>Transmit power<select name=txPower><option value=34 __TXP_34__>8.5 dBm__DEF_34__</option><option value=44 __TXP_44__>11 dBm__DEF_44__</option><option value=52 __TXP_52__>13 dBm__DEF_52__</option><option value=60 __TXP_60__>15 dBm__DEF_60__</option><option value=68 __TXP_68__>17 dBm__DEF_68__</option><option value=78 __TXP_78__>19.5 dBm__DEF_78__</option></select></label><p class=note>Higher power can help a weak signal;__C3NOTE__ Changing it restarts the device.</p><p class=note>Signal: __RSSI__</p></section><section class=card><h2>Control source</h2><label>Bind this heater to<select name=type id=source onchange=showSource()><option value=manual __MANUAL__>Manual controls only</option><option value=moonraker __MOON__>Klipper (Moonraker)</option></select></label><div id=moon><label>Host / IP<input name=host value="__MOON_HOST__" maxlength=63></label><label>Port<input name=port id=port type=number value="__MOON_PORT__" min=1 max=65535></label><label class=check><input name=tls id=tls type=checkbox value=1 __MOON_TLS__>Use TLS (wss://, e.g. through Mainsail on 443)</label><label>API key <input name=apiKey type=password placeholder="(unchanged)" maxlength=64></label></div></section><section class=card><h2>Pairing</h2><label>Pairing token<input name=pairToken value="__PAIR_TOKEN__" maxlength=16 autocomplete=off autocapitalize=characters spellcheck=false></label><label class=check><input name=regenToken type=checkbox value=1>Generate a new token on save</label><p class=note>Put this in your [heater_iheater_remote] section as remote_token: __PAIR_TOKEN__. After a wipe, type your old token here to keep your printer.cfg unchanged.</p></section><section class=card><h2>Output</h2><label>iHeater output<select name=output><option value=pulse __OUT_PULSE__>Pulse on __PULSE_PIN__</option><option value=uart __OUT_UART__>UART on __UART_PINS__</option></select></label><p class=note>Switching restarts the Remote. The iHeater must run the matching build (pulse or UART).</p></section><section class=card><h2>iHeater target range</h2>__RANGE_NOTES__<label>Min target (C)<input name=minTargetC type=number value="__MIN_TARGET__" min=11 max=90></label><label>Max target (C)<input name=maxTargetC type=number value="__MAX_TARGET__" min=11 max=90></label></section><button>Save local setup</button></form></main><script>function showSource(){document.getElementById('moon').style.display=document.getElementById('source').value==='moonraker'?'block':'none'}showSource();document.getElementById('tls').onchange=e=>{let p=document.getElementById('port');if(e.target.checked&&p.value==='7125')p.value='443';else if(!e.target.checked&&p.value==='443')p.value='7125'}</script></html>)HTML";
+  String page = R"HTML(<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><meta name=referrer content=same-origin><title>iHeater setup</title><style>:root{color-scheme:dark;--bg:#090d14;--p:#101722;--l:#29384b;--t:#eaf1fa;--m:#91a2b8;--a:#5ba9ff;font-family:system-ui,sans-serif}body{margin:0;background:var(--bg);color:var(--t)}main{max-width:620px;margin:auto;padding:24px 15px}.card{background:var(--p);border:1px solid var(--l);border-radius:12px;padding:16px;margin:14px 0}h1{font-size:23px}h2{font-size:15px;font-weight:650;margin:0 0 4px}label{display:grid;gap:6px;margin:12px 0;color:var(--m);font-size:13px}input,select,button{min-height:43px;border-radius:8px;border:1px solid #38506b;background:#0c131d;color:var(--t);font:inherit;padding:0 10px}button{background:#1d5d99;border-color:#69b4ff;font-weight:700;width:100%;margin-top:8px}.check{display:flex;align-items:center;gap:10px}.check input{min-height:0;width:18px;height:18px;margin:0;padding:0}.note{font-size:13px;line-height:1.45;color:var(--m)}a{color:var(--a)}</style><main><p><a href="/">← Dashboard</a></p><h1>Wi-Fi &amp; printer setup</h1><p class=note>Blank password and API key fields keep their stored values.</p><form method=post action="/api/setup"><section class=card><h2>Wi-Fi</h2><label>Network name<input name=ssid value="__SSID__" maxlength=32></label><label>Password <input name=password type=password placeholder="(unchanged)" maxlength=64></label><label>Transmit power<select name=txPower><option value=34 __TXP_34__>8.5 dBm__DEF_34__</option><option value=44 __TXP_44__>11 dBm__DEF_44__</option><option value=52 __TXP_52__>13 dBm__DEF_52__</option><option value=60 __TXP_60__>15 dBm__DEF_60__</option><option value=68 __TXP_68__>17 dBm__DEF_68__</option><option value=78 __TXP_78__>19.5 dBm__DEF_78__</option></select></label><p class=note>Higher power can help a weak signal;__C3NOTE__ Changing it restarts the device.</p><p class=note>Signal: __RSSI__</p></section><section class=card><h2>Control source</h2><label>Bind this heater to<select name=type id=source onchange=showSource()><option value=manual __MANUAL__>Manual controls only</option><option value=moonraker __MOON__>Klipper (Moonraker)</option></select></label><div id=moon><label>Host / IP<input name=host value="__MOON_HOST__" maxlength=63></label><label>Connect to address (optional)<input name=connectAddr value="__MOON_ADDR__" maxlength=15 placeholder="192.168.1.20" inputmode=decimal></label><p class=note>For a host name that resolves elsewhere: the Remote connects here and still checks TLS against the host name.</p><label>Port<input name=port id=port type=number value="__MOON_PORT__" min=1 max=65535></label><label class=check><input name=tls id=tls type=checkbox value=1 __MOON_TLS__>Use TLS (wss://, e.g. through Mainsail on 443)</label><label>API key <input name=apiKey type=password placeholder="(unchanged)" maxlength=64></label></div></section><section class=card><h2>Pairing</h2><label>Pairing token<input name=pairToken value="__PAIR_TOKEN__" maxlength=16 autocomplete=off autocapitalize=characters spellcheck=false></label><label class=check><input name=regenToken type=checkbox value=1>Generate a new token on save</label><p class=note>Put this in your [heater_iheater_remote] section as remote_token: __PAIR_TOKEN__. After a wipe, type your old token here to keep your printer.cfg unchanged.</p></section><section class=card><h2>Output</h2><label>iHeater output<select name=output><option value=pulse __OUT_PULSE__>Pulse on __PULSE_PIN__</option><option value=uart __OUT_UART__>UART on __UART_PINS__</option></select></label><p class=note>Switching restarts the Remote. The iHeater must run the matching build (pulse or UART).</p></section><section class=card><h2>iHeater target range</h2>__RANGE_NOTES__<label>Min target (C)<input name=minTargetC type=number value="__MIN_TARGET__" min=11 max=90></label><label>Max target (C)<input name=maxTargetC type=number value="__MAX_TARGET__" min=11 max=90></label></section><button>Save local setup</button></form></main><script>function showSource(){document.getElementById('moon').style.display=document.getElementById('source').value==='moonraker'?'block':'none'}showSource();document.getElementById('tls').onchange=e=>{let p=document.getElementById('port');if(e.target.checked&&p.value==='7125')p.value='443';else if(!e.target.checked&&p.value==='443')p.value='7125'}</script></html>)HTML";
   String title = "Wi-Fi &amp; printer setup";
 #if IHEATER_ETH_W5500
   title = "Network &amp; printer setup";
@@ -786,6 +788,10 @@ void handleSetupPage() {
     policy::formatPairToken(s_settings.pairToken.c_str(), token);
   // Stored, user-supplied values go last so they cannot fill a placeholder.
   page.replace("__PAIR_TOKEN__", token);
+  char moonAddr[16] = "";
+  if (s_settings.moon.connectAddr != 0)
+    policy::formatIpv4(s_settings.moon.connectAddr, moonAddr);
+  page.replace("__MOON_ADDR__", moonAddr);
   page.replace("__MOON_HOST__", htmlEscape(s_settings.moon.host.c_str()));
   page.replace("__SSID__", htmlEscape(s_net.configuredSsid().c_str()));
   // The Security card: its stored values are escaped and go in last too.
@@ -1380,6 +1386,20 @@ bool applySetupForm(String &error) {
       error = "Klipper needs the Moonraker host or IP address.";
       return false;
     }
+    String connectAddr = s_server.arg("connectAddr");
+    connectAddr.trim();
+    uint32_t connectIp = 0;
+    switch (policy::checkConnectAddress(next.moon.host.c_str(), connectAddr.c_str(), connectIp)) {
+      case policy::ConnectAddrCheck::BadAddress:
+        error = "Connect to address must be an IPv4 address such as 192.168.1.20.";
+        return false;
+      case policy::ConnectAddrCheck::HostIsAddress:
+        error = "Connect to address is only for a host name: leave it blank when the host is an IP address.";
+        return false;
+      default:
+        next.moon.connectAddr = connectIp;
+        break;
+    }
     next.moon.tls = s_server.arg("tls") == "1";
     const String port = s_server.arg("port");
     if (port.length()) {
@@ -1403,7 +1423,8 @@ bool applySetupForm(String &error) {
     // host would make the Remote send the key to that host, so it is cleared.
     endpointChanged = next.moon.host != s_settings.moon.host ||
                       next.moon.port != s_settings.moon.port ||
-                      next.moon.tls != s_settings.moon.tls;
+                      next.moon.tls != s_settings.moon.tls ||
+                      next.moon.connectAddr != s_settings.moon.connectAddr;
     const String apiKey = s_server.arg("apiKey");
     if (apiKey.length()) {
       next.moon.apiKey = apiKey;
@@ -1428,7 +1449,7 @@ bool applySetupForm(String &error) {
   s_settings.source = next.source;
   s_settings.moon = next.moon;
   s_setupNotice = apiKeyCleared
-      ? "API key cleared because the host, port or TLS changed: re-enter it if this Moonraker needs one."
+      ? "API key cleared because the host, port, TLS or connect-to address changed: re-enter it if this Moonraker needs one."
       : "";
   // Apply the saved source live now, so a later failed save cannot leave the
   // output or the link following a source that is no longer stored.
@@ -1451,6 +1472,7 @@ bool applySetupForm(String &error) {
     s_moonraker.configure(s_settings.moon, s_settings.pairToken.c_str());
   } else {
     s_moonraker.stop();
+    setHostOverride("", 0);
     if (stopHeat)
       applyIntegrationTarget(0.0f, "binding disabled", "manual");
   }
