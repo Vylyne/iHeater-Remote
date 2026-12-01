@@ -208,42 +208,6 @@ bool originAllowed(const char *origin, const char *referer, const char *host,
          sameOrigin(got, want);
 }
 
-bool parseIpv4(const char *text, uint32_t &out) {
-  text = orEmpty(text);
-  uint32_t ip = 0;
-  for (int part = 0; part < 4; part++) {
-    size_t digits = 0;
-    uint32_t v = 0;
-    while (text[digits] >= '0' && text[digits] <= '9') {
-      if (digits >= 3) return false;
-      v = v * 10 + (uint32_t)(text[digits] - '0');
-      digits++;
-    }
-    if (digits == 0 || v > 255) return false;
-    ip = (ip << 8) | v;
-    text += digits;
-    if (part < 3) {
-      if (*text != '.') return false;
-      text++;
-    }
-  }
-  if (*text) return false;
-  out = ip;
-  return true;
-}
-
-void formatIpv4(uint32_t ip, char out[16]) {
-  char *p = out;
-  for (int shift = 24; shift >= 0; shift -= 8) {
-    uint32_t v = (ip >> shift) & 0xFF;
-    if (v >= 100) *p++ = (char)('0' + v / 100);
-    if (v >= 10) *p++ = (char)('0' + (v / 10) % 10);
-    *p++ = (char)('0' + v % 10);
-    if (shift) *p++ = '.';
-  }
-  *p = '\0';
-}
-
 bool parseProxyList(const char *csv, uint32_t out[kMaxTrustedProxies],
                     size_t &count) {
   count = 0;

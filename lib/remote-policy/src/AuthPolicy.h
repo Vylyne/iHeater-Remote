@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "NetConfig.h"
+
 // Request decisions for the web login: request classes, the origin check,
 // trusted proxies, authentik header login, the verdict and the session
 // cookie parser. Pure functions with fixed buffers and no heap use, so the
@@ -19,8 +21,6 @@ bool originAllowed(const char *origin, const char *referer, const char *host,
                    bool peerTrusted, const char *fwdProto, const char *fwdHost);
 
 constexpr size_t kMaxTrustedProxies = 4;
-bool parseIpv4(const char *text, uint32_t &out);  // "a.b.c.d" -> a<<24|b<<16|c<<8|d
-void formatIpv4(uint32_t ip, char out[16]);
 bool parseProxyList(const char *csv, uint32_t out[kMaxTrustedProxies],
                     size_t &count);
 // A peer of 0 is never trusted. An automatic of 0 means no automatic entry.
