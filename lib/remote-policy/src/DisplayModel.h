@@ -27,6 +27,12 @@ bool wifiQrFits(size_t payloadLen);
 // Signal bars 0..4 for the status screen; 0 when not connected.
 uint8_t rssiBars(int rssiDbm, bool connected);
 
+// The Wi-Fi fan icon, 16 x 12 px as XBM (two bytes a row, least significant
+// bit first): a dot and three arcs. Arcs up to `bars` (0..4; 3 and 4 alike)
+// are solid, the rest dotted (every other pixel).
+constexpr size_t kWifiIconBytes = 24;
+void composeWifiIcon(uint8_t bars, uint8_t out[kWifiIconBytes]);
+
 // Room for one row of text, NUL included: a 63-character Wi-Fi password
 // fits one row (the renderer wraps it).
 constexpr size_t kLineChars = 64;

@@ -102,6 +102,30 @@ void test_wrap_empty() {
   TEST_ASSERT_EQUAL_UINT32(0, wrapText(nullptr, 21, lines, 2));
 }
 
+// Bytes: row r is out[2r], out[2r+1]; x 0..7 are bits 0..7 of the first.
+static bool lit(const uint8_t *g, int x, int y) { return (g[y * 2 + x / 8] >> (x % 8)) & 1; }
+
+void test_wifi_icon_layers_compose() {
+  uint8_t g[kWifiIconBytes];
+  for (uint8_t bars = 0; bars <= 4; ++bars) {
+    composeWifiIcon(bars, g);
+    TEST_ASSERT_TRUE(lit(g, 7, 10));  // the dot, always
+    TEST_ASSERT_TRUE(lit(g, 8, 11));
+    TEST_ASSERT_EQUAL(bars >= 1, lit(g, 6, 7));  // arc 1 solid pixel
+    TEST_ASSERT_EQUAL(bars >= 2, lit(g, 5, 4));  // arc 2
+    TEST_ASSERT_EQUAL(bars >= 3, lit(g, 5, 0));  // arc 3
+    TEST_ASSERT_EQUAL(bars >= 3, lit(g, 3, 0));
+  }
+  composeWifiIcon(3, g);
+  TEST_ASSERT_EQUAL_HEX8(0xF8, g[0]);  // arc 3 top row, x3..12
+  TEST_ASSERT_EQUAL_HEX8(0x1F, g[1]);
+  composeWifiIcon(0, g);
+  TEST_ASSERT_EQUAL_HEX8(0x50, g[0]);  // dotted arc 3
+  TEST_ASSERT_EQUAL_HEX8(0x15, g[1]);
+  TEST_ASSERT_EQUAL_HEX8(0x80, g[20]);  // dot kept
+  TEST_ASSERT_EQUAL_HEX8(0x01, g[21]);
+}
+
 // --- screen model ---
 
 DisplayInput base() {
@@ -499,6 +523,7 @@ int main(int, char **) {
   RUN_TEST(test_wrap_truncates_to_max_lines);
   RUN_TEST(test_wrap_cuts_long_word);
   RUN_TEST(test_wrap_empty);
+  RUN_TEST(test_wifi_icon_layers_compose);
   RUN_TEST(test_status_manual_off);
   RUN_TEST(test_status_heating_with_air);
   RUN_TEST(test_status_air_rounds_negative);
