@@ -108,6 +108,7 @@ class NetLink {
   void ethTrack();
   void wifiStopAll();
   void ethPreferDefault();
+  void ethRestoreDns();
   void entropyEnable();
   void entropyDisable();
 #endif

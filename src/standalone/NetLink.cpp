@@ -393,8 +393,10 @@ void NetLink::applyStep(const policy::NetStep &step) {
       // Wi-Fi off first, then the entropy source that stands in for the radio.
       if (!first && (prev == NetMode::Station || prev == NetMode::SetupAp)) {
         wifiStopAll();
-        if (step.mode == NetMode::Ethernet)
+        if (step.mode == NetMode::Ethernet) {
           ethPreferDefault();
+          ethRestoreDns();
+        }
       }
       entropyEnable();
 #endif
@@ -547,6 +549,17 @@ void NetLink::ethPreferDefault() {
     ethPinned_ = true;
     Serial.println("[NET] Ethernet set as the default route");
   }
+}
+
+// lwIP keeps one set of DNS servers for every interface here
+// (CONFIG_ESP_NETIF_SET_DNS_PER_DEFAULT_NETIF is not set). ETH.config() sets the
+// static DNS server once at boot, and the Wi-Fi station's DHCP lease overwrites
+// it, so it is set again when Ethernet takes the link back.
+void NetLink::ethRestoreDns() {
+  if (!ethSettings_.staticIp || !ethStaticApplied_ || ethSettings_.addr.dns == 0)
+    return;
+  const bool ok = ETH.dnsIP(0, toIpAddress(ethSettings_.addr.dns));
+  Serial.printf("[NET] Ethernet DNS server %s after Wi-Fi\n", ok ? "restored" : "not restored");
 }
 
 // The SAR-ADC entropy source stands in for the radio while it is off, and must
