@@ -15,7 +15,7 @@ namespace iheaterlink::standalone {
 
 namespace {
 
-constexpr size_t kHostMax = 63;
+constexpr size_t kHostMax = policy::kHostOverrideMaxLen;
 
 portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 char s_host[kHostMax + 1] = {};

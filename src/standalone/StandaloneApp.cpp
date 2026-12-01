@@ -1386,19 +1386,29 @@ bool applySetupForm(String &error) {
       error = "Klipper needs the Moonraker host or IP address.";
       return false;
     }
-    String connectAddr = s_server.arg("connectAddr");
-    connectAddr.trim();
-    uint32_t connectIp = 0;
-    switch (policy::checkConnectAddress(next.moon.host.c_str(), connectAddr.c_str(), connectIp)) {
-      case policy::ConnectAddrCheck::BadAddress:
-        error = "Connect to address must be an IPv4 address such as 192.168.1.20.";
-        return false;
-      case policy::ConnectAddrCheck::HostIsAddress:
-        error = "Connect to address is only for a host name: leave it blank when the host is an IP address.";
-        return false;
-      default:
-        next.moon.connectAddr = connectIp;
-        break;
+    // The Setup page always sends connectAddr. A POST without it (a script)
+    // keeps the stored address while the host is unchanged; with a new host
+    // the address no longer applies, so it is dropped.
+    if (!s_server.hasArg("connectAddr") && next.moon.host == s_settings.moon.host) {
+      next.moon.connectAddr = s_settings.moon.connectAddr;
+    } else {
+      String connectAddr = s_server.arg("connectAddr");
+      connectAddr.trim();
+      uint32_t connectIp = 0;
+      switch (policy::checkConnectAddress(next.moon.host.c_str(), connectAddr.c_str(), connectIp)) {
+        case policy::ConnectAddrCheck::BadAddress:
+          error = "Connect to address must be an IPv4 address such as 192.168.1.20.";
+          return false;
+        case policy::ConnectAddrCheck::HostIsAddress:
+          error = "Connect to address is only for a host name: leave it blank when the host is an IP address.";
+          return false;
+        case policy::ConnectAddrCheck::HostTooLong:
+          error = "Host name is too long for a connect-to address (63 characters at most).";
+          return false;
+        default:
+          next.moon.connectAddr = connectIp;
+          break;
+      }
     }
     next.moon.tls = s_server.arg("tls") == "1";
     const String port = s_server.arg("port");

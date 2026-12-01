@@ -17,6 +17,9 @@ size_t trimmedLen(const char *s) {
   return n;
 }
 
+// A host name never contains ':'; one that does is an IPv6 literal.
+bool isIpv6Literal(const char *s) { return strchr(s, ':') != nullptr; }
+
 bool sameName(const char *a, const char *b) {
   const size_t na = trimmedLen(a);
   if (na != trimmedLen(b)) return false;
@@ -31,7 +34,8 @@ OverrideAnswer hostOverrideAnswer(const char *overrideHost, uint32_t overrideIp,
   if (!overrideHost) overrideHost = "";
   if (!name) name = "";
   uint32_t literal = 0;
-  if (overrideIp == 0 || overrideHost[0] == '\0' || parseIpv4(overrideHost, literal))
+  if (overrideIp == 0 || overrideHost[0] == '\0' || parseIpv4(overrideHost, literal) ||
+      isIpv6Literal(overrideHost))
     return OverrideAnswer::NotMine;
   if (!sameName(overrideHost, name)) return OverrideAnswer::NotMine;
   return family == LookupFamily::V6 ? OverrideAnswer::Refuse : OverrideAnswer::Answer;
@@ -52,7 +56,8 @@ ConnectAddrCheck checkConnectAddress(const char *host, const char *addrText, uin
   uint32_t ip = 0;
   if (!parseIpv4(addrText, ip) || !validConnectAddress(ip)) return ConnectAddrCheck::BadAddress;
   uint32_t literal = 0;
-  if (parseIpv4(host, literal)) return ConnectAddrCheck::HostIsAddress;
+  if (parseIpv4(host, literal) || isIpv6Literal(host)) return ConnectAddrCheck::HostIsAddress;
+  if (strlen(host) > kHostOverrideMaxLen) return ConnectAddrCheck::HostTooLong;
   out = ip;
   return ConnectAddrCheck::Ok;
 }
