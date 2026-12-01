@@ -90,8 +90,12 @@ A 0.96-inch 128x64 I2C OLED (SSD1306) shows what the Remote is doing at a
 glance: the control source, the target, the air temperature, Wi-Fi and
 Klipper status, and the time left on a timer. It also shows:
 
-- a fault and what clearing it needs, when the iHeater reports one;
-- a QR code that joins the setup network, in setup (access point) mode;
+- a fault and what clearing it needs, when the iHeater reports one. If the
+  setup network is up with a password, the screen alternates every 5 seconds
+  between the fault and the setup screen;
+- a QR code that joins the setup network, in setup (access point) mode. With
+  a screen the setup network has a password, carried in the QR code and
+  shown beside it (passwords over 12 characters stay in the QR code only);
 - the pairing code, when Klipper has no heater with this Remote's token.
 
 | ESP32-C3 Super Mini | OLED | Purpose |
@@ -104,6 +108,8 @@ Klipper status, and the time left on a timer. It also shows:
 - The display is optional. The Remote looks for it at address `0x3C` at
   start-up; without one it logs `[OLED] no display at 0x3C` and works as
   before.
+- If you can't read the screen, unplug it and restart the Remote: without a
+  screen the setup network is open.
 - For an SH1106 display (often sold as 1.3-inch), build with
   `-DIHEATER_OLED_SH1106`.
 - To spare the display, the picture moves by a pixel every minute and dims

@@ -136,6 +136,11 @@ git commit -m "feat(policy): setup-network password rules and display"
 - Modify: `src/standalone/StandaloneApp.cpp` (boot order near line 2878, `displayInput()` near 1090, `handleAuthMe()` near 2330, BOOT `AuthReset` step near 2546)
 - Modify: `README.md` (the "Wi-Fi" section near line 216 and the access-point note near line 409)
 
+> Ruling (2026-12-01): `renewSetupPassword()` also clears the cached
+> generated password (not the running network's), so the next opening, even
+> in the same boot, makes a new one, per the spec. The "cache is left alone"
+> and "after a restart" wording below and above is superseded.
+
 **Interfaces:**
 - Consumes from Task 1: `chooseApSecurity`, `setupPasswordFromBytes`, `validSetupPassword`, `kSetupPasswordLen`.
 - Produces on `NetLink` (public):

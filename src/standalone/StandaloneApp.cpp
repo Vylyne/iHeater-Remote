@@ -1085,6 +1085,7 @@ policy::DisplayInput displayInput() {
   in.apSsid = s_net.setupSsid().c_str();
   in.apPassword = s_net.setupPassword();
   in.apIp = ip.c_str();
+  in.nowMs = millis();
   in.wifiUp = !s_net.setupApUp() && s_net.staJoined();
   in.rssiDbm = s_net.rssi();
   in.ip = ip.c_str();
@@ -2322,7 +2323,8 @@ void handleAuthMe() {
                                                          : "none";
   doc["user"] = s_req.user;
   doc["passwordSet"] = s_auth.passwordSet;
-  // softAP() is called without a password unless it has at least 8 characters.
+  // apOpen follows the running setup network's password (from NetLink): softAP()
+  // is called without one unless it has at least 8 characters.
   doc["apOpen"] = s_net.setupApUp() && strlen(s_net.setupPassword()) < 8;
   String out;
   serializeJson(doc, out);
@@ -2544,7 +2546,7 @@ void updateButton() {
       if (!resetAuth(s_auth, s_sessions))
         Serial.println("[AUTH] BOOT reset: could not clear the saved login; it will return at a restart");
       if (s_net.renewSetupPassword())
-        Serial.println("[AUTH] BOOT reset: setup-network password renewed (applies after a restart)");
+        Serial.println("[AUTH] BOOT reset: setup-network password renewed (a new one is made the next time the setup network opens)");
       else
         Serial.println("[AUTH] BOOT reset: could not renew the setup-network password");
       s_nonces.clear();
