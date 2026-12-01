@@ -37,6 +37,7 @@
 #include <FirmwareImage.h>
 #include <KlipperOverride.h>
 #include <RemotePolicy.h>
+#include <WifiForm.h>
 #include "version.h"
 
 namespace iheaterlink {
@@ -68,8 +69,8 @@ constexpr uint32_t kLedOnMs = 80;
 constexpr uint32_t kLedOffMs = 120;
 constexpr uint32_t kLedPauseMs = 1600;
 constexpr uint16_t kMaxTimerMinutes = 24 * 60;
-constexpr size_t kMaxWifiSsidLen = 32;
-constexpr size_t kMaxWifiPasswordLen = 64;
+constexpr size_t kMaxWifiSsidLen = policy::kWifiSsidMaxLen;
+constexpr size_t kMaxWifiPasswordLen = policy::kWifiPasswordMaxLen;
 
 const char *kPrefsNamespace = "iheater-remote";
 const char *kMinTargetKey = "min-target";
@@ -1553,6 +1554,17 @@ void handleSetupPost() {
     return;
   }
 #endif
+  // Every refusal comes before the first save: a 400 must leave the stored
+  // settings, and the running Remote, as they were.
+  String ssid = s_server.arg("ssid");
+  const String password = s_server.arg("password");
+  ssid.trim();
+  const policy::WifiFormError wifiError =
+      policy::checkWifiForm(ssid.c_str(), password.c_str(), s_net.configuredSsid().c_str());
+  if (wifiError != policy::WifiFormError::None) {
+    s_server.send(400, "text/plain", policy::wifiFormErrorMessage(wifiError));
+    return;
+  }
   if (!applySetupForm(error)) {
     s_server.send(400, "text/plain", error);
     return;
@@ -1573,21 +1585,9 @@ void handleSetupPost() {
   }
 #endif
 
-  String ssid = s_server.arg("ssid");
-  const String password = s_server.arg("password");
-  ssid.trim();
   if (ssid.length()) {
-    if (ssid.length() > kMaxWifiSsidLen || password.length() > kMaxWifiPasswordLen ||
-        (password.length() && password.length() < 8)) {
-      s_server.send(400, "text/plain", "Invalid Wi-Fi credentials.");
-      return;
-    }
-    // An empty Wi-Fi password preserves the stored password only when the SSID
-    // is unchanged; a new network still needs its password.
-    if (!password.length() && ssid != s_net.configuredSsid()) {
-      s_server.send(400, "text/plain", "Enter the password for a new Wi-Fi network.");
-      return;
-    }
+    // checkWifiForm already passed: an empty password keeps the stored one
+    // only for the unchanged SSID.
     String storedPassword;
     if (!password.length())
       s_net.loadStoredPassword(storedPassword);
