@@ -276,6 +276,14 @@ its address), Ethernet lost, switched to Wi-Fi, switched to the setup
 network, and Ethernet back (Wi-Fi off). The policy-side tracker that
 decides these is tested natively like the existing Wi-Fi events.
 
+The tracker follows the policy's link decision, not the raw cable, so a cable
+that drops for less than the 30 s hold logs nothing, and "Ethernet back at X,
+Wi-Fi off" is logged when Wi-Fi actually stops (the mode change), not when the
+cable returns. "Ethernet connected at X" is the first time Ethernet has worked
+since power-up, whichever link it replaces. "Switched to Wi-Fi" is the first
+Wi-Fi join after an Ethernet loss; a cable-less boot that joins Wi-Fi logs the
+same "Wi-Fi connected" as the C3.
+
 ### Status LED
 
 - The S3's LED is the onboard WS2812 on GPIO21, driven with the framework's

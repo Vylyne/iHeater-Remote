@@ -33,15 +33,23 @@ size_t EventTracker::update(const TrackedState &now, TrackedEvent *out, size_t m
   Sink sink{out, max};
   char buf[96];
 
-  if (now.ethUp != p.ethUp) {
-    if (now.ethUp) {
-      const bool wifiWasOn = p.wifi == WifiState::Joined || p.wifi == WifiState::Ap;
-      snprintf(buf, sizeof buf, wifiWasOn ? "Ethernet back at %s, Wi-Fi off"
-                                          : "Ethernet connected at %s",
-               now.ethIp);
+  if (now.ethBuild) {
+    // Network events follow the policy's mode, not the raw cable: a drop
+    // shorter than the policy's hold never changes the mode, so it logs nothing,
+    // and "Wi-Fi off" is only said once the policy has stopped Wi-Fi.
+    const bool enters = now.net == NetMode::Ethernet && p.net != NetMode::Ethernet;
+    if (enters) {
+      // "Back" only when Ethernet has worked before this change.
+      const bool wasWifi = p.net == NetMode::Station || p.net == NetMode::SetupAp;
+      const char *fmt = !p.ethEverUp ? "Ethernet connected at %s"
+                        : wasWifi    ? "Ethernet back at %s, Wi-Fi off"
+                                     : "Ethernet back at %s";
+      snprintf(buf, sizeof buf, fmt, now.ethIp);
       sink.add(EventKind::Info, buf);
-    } else {
+      afterEthLoss_ = false;
+    } else if (p.net == NetMode::Ethernet && now.net != NetMode::Ethernet) {
       sink.add(EventKind::Warn, "Ethernet lost");
+      afterEthLoss_ = true;
     }
   }
 
@@ -49,8 +57,12 @@ size_t EventTracker::update(const TrackedState &now, TrackedEvent *out, size_t m
     if (now.wifi == WifiState::Off) {
       // Wi-Fi stopped on purpose; the Ethernet event says it.
     } else if (now.wifi == WifiState::Joined) {
-      sink.add(now.ethBuild ? EventKind::Warn : EventKind::Info,
-               now.ethBuild ? "Switched to Wi-Fi" : "Wi-Fi connected");
+      // Only the first join after an Ethernet loss is a switch. A boot where
+      // Ethernet never came up joins as the C3 does.
+      const bool switched = now.ethBuild && afterEthLoss_;
+      afterEthLoss_ = false;
+      sink.add(switched ? EventKind::Warn : EventKind::Info,
+               switched ? "Switched to Wi-Fi" : "Wi-Fi connected");
     } else if (now.wifi == WifiState::Lost && p.wifi == WifiState::Joined) {
       sink.add(EventKind::Warn, "Wi-Fi lost");
     } else if (now.wifi == WifiState::Ap) {
@@ -122,6 +134,14 @@ size_t EventTracker::update(const TrackedState &now, TrackedEvent *out, size_t m
 
   prev_ = now;
   return sink.n;
+}
+
+WifiState nextWifiState(WifiState prev, NetMode mode, bool setupApUp, bool staJoined) {
+  if (mode == NetMode::Ethernet || mode == NetMode::WaitEthernet) return WifiState::Off;
+  if (setupApUp) return WifiState::Ap;
+  if (staJoined) return WifiState::Joined;
+  if (prev == WifiState::Joined || prev == WifiState::Lost) return WifiState::Lost;
+  return WifiState::Connecting;
 }
 
 bool targetEventText(const char *source, float targetC, char out[kEventTextMax + 1]) {

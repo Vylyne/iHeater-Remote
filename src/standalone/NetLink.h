@@ -62,6 +62,8 @@ class NetLink {
     return false;
 #endif
   }
+  // The policy's current link decision (not the raw cable).
+  policy::NetMode netMode() const { return mode_; }
   // Ethernet mode, address gone, still inside the policy's 30 s hold.
   bool ethernetHolding() const { return policy_.ethernetHolding(); }
   // Ethernet has had an address since power-up.
@@ -71,6 +73,8 @@ class NetLink {
   bool ethUp() const;    // link up and an address (DHCP lease, or static)
   String ethIp() const;  // "0.0.0.0" without an address
   String ethMac() const;
+  // The last address Ethernet had, kept through a drop; "0.0.0.0" before any.
+  String ethLastIp() const;
   // The settings read at boot: what is in force until the next restart.
   const EthSettings &ethSettings() const { return ethSettings_; }
   // The stored static set failed the checks at boot, so DHCP is in use.

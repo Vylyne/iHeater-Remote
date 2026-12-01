@@ -2663,24 +2663,15 @@ void updateEventTracker() {
   s_checkedAtMs = now;
 
   policy::TrackedState st;
+  st.net = s_net.netMode();
 #if IHEATER_ETH_W5500
   st.ethBuild = true;
-  st.ethUp = s_net.ethUp();
-  if (st.ethUp)
-    strncpy(st.ethIp, s_net.ethIp().c_str(), sizeof(st.ethIp) - 1);
-  const ActiveLink link = s_net.active();
-  if (s_net.ethernetEverUp() && (link == ActiveLink::Ethernet || link == ActiveLink::None))
-    s_wifi = policy::WifiState::Off;  // Wi-Fi is stopped while Ethernet is the link
-  else
+  st.ethEverUp = s_net.ethernetEverUp();
+  // The last address Ethernet had, so a sample taken a moment after the policy
+  // entered Ethernet mode still names it.
+  strncpy(st.ethIp, s_net.ethLastIp().c_str(), sizeof(st.ethIp) - 1);
 #endif
-  if (s_net.setupApUp())
-    s_wifi = policy::WifiState::Ap;
-  else if (s_net.staJoined())
-    s_wifi = policy::WifiState::Joined;
-  else if (s_wifi == policy::WifiState::Joined || s_wifi == policy::WifiState::Lost)
-    s_wifi = policy::WifiState::Lost;
-  else
-    s_wifi = policy::WifiState::Connecting;
+  s_wifi = policy::nextWifiState(s_wifi, st.net, s_net.setupApUp(), s_net.staJoined());
   st.wifi = s_wifi;
 
   if (klipperSource()) {

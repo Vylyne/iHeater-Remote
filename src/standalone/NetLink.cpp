@@ -482,6 +482,8 @@ String NetLink::ethIp() const { return ETH.localIP().toString(); }
 
 String NetLink::ethMac() const { return ETH.macAddress(); }
 
+String NetLink::ethLastIp() const { return IPAddress(ethAddr_).toString(); }
+
 // Starts the W5500 and applies the static address, if one is set. Never blocks:
 // the link and the lease arrive later and are polled by update().
 void NetLink::ethStart() {

@@ -304,59 +304,175 @@ void test_unpair_reason_other() {
                            unpairReasonText("no heater_iheater_remote found"));
 }
 
-void test_ethernet_connected_event() {
-  TrackedState a, b;
-  a.ethBuild = b.ethBuild = true;
-  a.wifi = b.wifi = WifiState::Off;
-  b.ethUp = true;
-  strcpy(b.ethIp, "192.168.1.50");
-  expectOne(a, b, EventKind::Info, "Ethernet connected at 192.168.1.50");
+// An S3 state as the app builds it: the policy mode, whether Ethernet has ever
+// worked, the Wi-Fi state, and the Ethernet address.
+TrackedState s3(NetMode mode, bool everUp, WifiState wifi, const char *ip = "") {
+  TrackedState s;
+  s.ethBuild = true;
+  s.net = mode;
+  s.ethEverUp = everUp;
+  s.wifi = wifi;
+  strncpy(s.ethIp, ip, sizeof s.ethIp - 1);
+  return s;
 }
 
-void test_ethernet_lost_event() {
-  TrackedState a, b;
-  a.ethBuild = b.ethBuild = true;
-  a.wifi = b.wifi = WifiState::Off;
-  a.ethUp = true;
-  strcpy(a.ethIp, "192.168.1.50");
-  expectOne(a, b, EventKind::Warn, "Ethernet lost");
+void test_ethernet_connected_at_boot() {
+  expectOne(s3(NetMode::WaitEthernet, false, WifiState::Off),
+            s3(NetMode::Ethernet, true, WifiState::Off, "192.168.1.50"), EventKind::Info,
+            "Ethernet connected at 192.168.1.50");
 }
 
-void test_switched_to_wifi_on_eth_build() {
-  TrackedState a, b;
-  a.ethBuild = b.ethBuild = true;
-  a.wifi = WifiState::Connecting;
-  b.wifi = WifiState::Joined;
-  expectOne(a, b, EventKind::Warn, "Switched to Wi-Fi");
+void test_ethernet_connected_first_call_in_ethernet_mode() {
+  EventTracker t;
+  TrackedEvent ev[4];
+  TEST_ASSERT_EQUAL_UINT(
+      1, t.update(s3(NetMode::Ethernet, true, WifiState::Off, "10.0.0.5"), ev, 4));
+  TEST_ASSERT_EQUAL_STRING("Ethernet connected at 10.0.0.5", ev[0].text);
+}
+
+void test_ethernet_back_from_station_and_setup_ap() {
+  expectOne(s3(NetMode::Station, true, WifiState::Joined),
+            s3(NetMode::Ethernet, true, WifiState::Off, "10.0.0.7"), EventKind::Info,
+            "Ethernet back at 10.0.0.7, Wi-Fi off");
+  expectOne(s3(NetMode::SetupAp, true, WifiState::Ap),
+            s3(NetMode::Ethernet, true, WifiState::Off, "10.0.0.7"), EventKind::Info,
+            "Ethernet back at 10.0.0.7, Wi-Fi off");
+}
+
+void test_ethernet_first_entry_from_wifi_is_connected_not_back() {
+  expectOne(s3(NetMode::SetupAp, false, WifiState::Ap),
+            s3(NetMode::Ethernet, true, WifiState::Off, "10.0.0.7"), EventKind::Info,
+            "Ethernet connected at 10.0.0.7");
+  expectOne(s3(NetMode::Station, false, WifiState::Joined),
+            s3(NetMode::Ethernet, true, WifiState::Off, "10.0.0.7"), EventKind::Info,
+            "Ethernet connected at 10.0.0.7");
+}
+
+void test_ethernet_back_from_wait_ethernet_has_no_wifi_off() {
+  expectOne(s3(NetMode::WaitEthernet, true, WifiState::Off),
+            s3(NetMode::Ethernet, true, WifiState::Off, "10.0.0.7"), EventKind::Info,
+            "Ethernet back at 10.0.0.7");
+}
+
+void test_ethernet_back_waits_for_the_mode_change() {
+  // Wi-Fi stays on during the 5 s return: nothing is logged until the policy
+  // leaves Station.
+  EventTracker t;
+  TrackedEvent ev[4];
+  t.update(s3(NetMode::Station, true, WifiState::Joined), ev, 4);
+  for (int i = 0; i < 20; i++)
+    TEST_ASSERT_EQUAL_UINT(
+        0, t.update(s3(NetMode::Station, true, WifiState::Joined, "10.0.0.7"), ev, 4));
+  TEST_ASSERT_EQUAL_UINT(
+      1, t.update(s3(NetMode::Ethernet, true, WifiState::Off, "10.0.0.7"), ev, 4));
+}
+
+void test_ethernet_lost_when_the_hold_expires() {
+  expectOne(s3(NetMode::Ethernet, true, WifiState::Off, "10.0.0.5"),
+            s3(NetMode::Station, true, WifiState::Connecting), EventKind::Warn, "Ethernet lost");
+  expectOne(s3(NetMode::Ethernet, true, WifiState::Off, "10.0.0.5"),
+            s3(NetMode::WaitEthernet, true, WifiState::Off), EventKind::Warn, "Ethernet lost");
+}
+
+void test_flapping_cable_inside_the_hold_logs_nothing() {
+  // Down 3 s, up 1 s for five minutes (250 ms looks); the policy mode stays
+  // Ethernet, so the address and the raw cable never reach the log.
+  EventTracker t;
+  TrackedEvent ev[4];
+  TEST_ASSERT_EQUAL_UINT(
+      1, t.update(s3(NetMode::Ethernet, true, WifiState::Off, "10.0.0.5"), ev, 4));
+  size_t total = 0;
+  for (int tick = 0; tick < 5 * 60 * 4; tick++) {
+    const bool up = (tick % 16) >= 12;
+    TrackedState s = s3(NetMode::Ethernet, true, WifiState::Off, up ? "10.0.0.5" : "");
+    total += t.update(s, ev, 4);
+  }
+  TEST_ASSERT_EQUAL_UINT(0, total);
+}
+
+void test_ethernet_address_change_in_mode_logs_nothing() {
+  TrackedEvent ev[4];
+  TEST_ASSERT_EQUAL_UINT(0, step(s3(NetMode::Ethernet, true, WifiState::Off, "10.0.0.5"),
+                                 s3(NetMode::Ethernet, true, WifiState::Off, "10.0.0.9"), ev));
+}
+
+void test_longest_ipv4_fits_the_text_limit() {
+  TrackedEvent ev[4];
+  TEST_ASSERT_EQUAL_UINT(1, step(s3(NetMode::Station, true, WifiState::Joined),
+                                 s3(NetMode::Ethernet, true, WifiState::Off, "255.255.255.255"),
+                                 ev));
+  TEST_ASSERT_EQUAL_STRING("Ethernet back at 255.255.255.255, Wi-Fi off", ev[0].text);
+  TEST_ASSERT_TRUE(strlen(ev[0].text) <= kEventTextMax);
+}
+
+void test_switched_to_wifi_after_an_ethernet_loss() {
+  EventTracker t;
+  TrackedEvent ev[4];
+  t.update(s3(NetMode::Ethernet, true, WifiState::Off, "10.0.0.5"), ev, 4);
+  TEST_ASSERT_EQUAL_UINT(1, t.update(s3(NetMode::Station, true, WifiState::Connecting), ev, 4));
+  TEST_ASSERT_EQUAL_STRING("Ethernet lost", ev[0].text);
+  TEST_ASSERT_EQUAL_UINT(1, t.update(s3(NetMode::Station, true, WifiState::Joined), ev, 4));
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(EventKind::Warn),
+                          static_cast<uint8_t>(ev[0].kind));
+  TEST_ASSERT_EQUAL_STRING("Switched to Wi-Fi", ev[0].text);
+}
+
+void test_cableless_s3_boot_joins_wifi_without_a_warning() {
+  EventTracker t;
+  TrackedEvent ev[4];
+  TEST_ASSERT_EQUAL_UINT(0, t.update(s3(NetMode::WaitEthernet, false, WifiState::Off), ev, 4));
+  TEST_ASSERT_EQUAL_UINT(0, t.update(s3(NetMode::Station, false, WifiState::Connecting), ev, 4));
+  TEST_ASSERT_EQUAL_UINT(1, t.update(s3(NetMode::Station, false, WifiState::Joined), ev, 4));
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(EventKind::Info),
+                          static_cast<uint8_t>(ev[0].kind));
+  TEST_ASSERT_EQUAL_STRING("Wi-Fi connected", ev[0].text);
+}
+
+void test_wifi_lost_on_the_fallback_is_logged() {
+  expectOne(s3(NetMode::Station, true, WifiState::Joined),
+            s3(NetMode::Station, true, WifiState::Lost), EventKind::Warn, "Wi-Fi lost");
+}
+
+void test_wifi_rejoin_on_the_fallback_is_not_a_switch() {
+  expectOne(s3(NetMode::Station, true, WifiState::Lost),
+            s3(NetMode::Station, true, WifiState::Joined), EventKind::Info, "Wi-Fi connected");
 }
 
 void test_switched_to_setup_on_eth_build() {
-  TrackedState a, b;
-  a.ethBuild = b.ethBuild = true;
-  a.wifi = WifiState::Connecting;
-  b.wifi = WifiState::Ap;
-  expectOne(a, b, EventKind::Warn, "Switched to the setup network");
-}
-
-void test_ethernet_back_wifi_off() {
-  TrackedState a, b;
-  a.ethBuild = b.ethBuild = true;
-  a.wifi = WifiState::Joined;
-  b.wifi = WifiState::Off;
-  b.ethUp = true;
-  strcpy(b.ethIp, "10.0.0.7");
-  expectOne(a, b, EventKind::Info, "Ethernet back at 10.0.0.7, Wi-Fi off");
-  a.wifi = WifiState::Ap;
-  expectOne(a, b, EventKind::Info, "Ethernet back at 10.0.0.7, Wi-Fi off");
+  expectOne(s3(NetMode::WaitEthernet, false, WifiState::Off),
+            s3(NetMode::SetupAp, false, WifiState::Ap), EventKind::Warn,
+            "Switched to the setup network");
 }
 
 void test_wifi_off_logs_nothing() {
-  TrackedState a, b;
-  a.ethBuild = b.ethBuild = true;
-  a.wifi = WifiState::Joined;
-  b.wifi = WifiState::Off;
   TrackedEvent ev[8];
-  TEST_ASSERT_EQUAL_UINT(0, step(a, b, ev));
+  TEST_ASSERT_EQUAL_UINT(0, step(s3(NetMode::Ethernet, true, WifiState::Joined, "10.0.0.5"),
+                                 s3(NetMode::Ethernet, true, WifiState::Off, "10.0.0.5"), ev));
+}
+
+void test_next_wifi_state_off_only_on_ethernet_modes() {
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(WifiState::Off),
+      static_cast<uint8_t>(nextWifiState(WifiState::Joined, NetMode::Ethernet, false, false)));
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(WifiState::Off),
+      static_cast<uint8_t>(
+          nextWifiState(WifiState::Connecting, NetMode::WaitEthernet, false, false)));
+  // Station after an Ethernet loss starts from Off and reads Connecting.
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(WifiState::Connecting),
+      static_cast<uint8_t>(nextWifiState(WifiState::Off, NetMode::Station, false, false)));
+}
+
+void test_next_wifi_state_fallback_loss_reads_lost() {
+  WifiState w = nextWifiState(WifiState::Connecting, NetMode::Station, false, true);
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(WifiState::Joined), static_cast<uint8_t>(w));
+  w = nextWifiState(w, NetMode::Station, false, false);
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(WifiState::Lost), static_cast<uint8_t>(w));
+  w = nextWifiState(w, NetMode::Station, false, false);
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(WifiState::Lost), static_cast<uint8_t>(w));
+  w = nextWifiState(w, NetMode::SetupAp, true, false);
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(WifiState::Ap), static_cast<uint8_t>(w));
 }
 
 void test_c3_wifi_texts_unchanged() {
@@ -403,12 +519,24 @@ int main(int, char **) {
   RUN_TEST(test_target_text_boot_skipped);
   RUN_TEST(test_unpair_reason_not_paired);
   RUN_TEST(test_unpair_reason_other);
-  RUN_TEST(test_ethernet_connected_event);
-  RUN_TEST(test_ethernet_lost_event);
-  RUN_TEST(test_switched_to_wifi_on_eth_build);
+  RUN_TEST(test_ethernet_connected_at_boot);
+  RUN_TEST(test_ethernet_connected_first_call_in_ethernet_mode);
+  RUN_TEST(test_ethernet_back_from_station_and_setup_ap);
+  RUN_TEST(test_ethernet_first_entry_from_wifi_is_connected_not_back);
+  RUN_TEST(test_ethernet_back_from_wait_ethernet_has_no_wifi_off);
+  RUN_TEST(test_ethernet_back_waits_for_the_mode_change);
+  RUN_TEST(test_ethernet_lost_when_the_hold_expires);
+  RUN_TEST(test_flapping_cable_inside_the_hold_logs_nothing);
+  RUN_TEST(test_ethernet_address_change_in_mode_logs_nothing);
+  RUN_TEST(test_longest_ipv4_fits_the_text_limit);
+  RUN_TEST(test_switched_to_wifi_after_an_ethernet_loss);
+  RUN_TEST(test_cableless_s3_boot_joins_wifi_without_a_warning);
+  RUN_TEST(test_wifi_lost_on_the_fallback_is_logged);
+  RUN_TEST(test_wifi_rejoin_on_the_fallback_is_not_a_switch);
   RUN_TEST(test_switched_to_setup_on_eth_build);
-  RUN_TEST(test_ethernet_back_wifi_off);
   RUN_TEST(test_wifi_off_logs_nothing);
+  RUN_TEST(test_next_wifi_state_off_only_on_ethernet_modes);
+  RUN_TEST(test_next_wifi_state_fallback_loss_reads_lost);
   RUN_TEST(test_c3_wifi_texts_unchanged);
   return UNITY_END();
 }
