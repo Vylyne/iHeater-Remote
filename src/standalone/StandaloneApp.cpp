@@ -1914,6 +1914,16 @@ uint32_t ipValue(const IPAddress &ip) {
          (static_cast<uint32_t>(ip[2]) << 8) | static_cast<uint32_t>(ip[3]);
 }
 
+// True when the current HTTP request came in over the setup network: that
+// network is up and the connection reached the setup address. The mode alone
+// is not enough on the S3: for a few seconds after a cable is plugged in, an
+// Ethernet client shares the Remote with the setup network, and the setup
+// network's rules (no proxy-only) must not apply to it.
+bool requestOnSetupNetwork() {
+  return s_net.setupApUp() && ipValue(s_server.client().localIP()) ==
+                                  ipValue(NetLink::setupApAddress());
+}
+
 String ipText(uint32_t ip) {
   char text[16];
   policy::formatIpv4(ip, text);
@@ -2019,7 +2029,7 @@ RequestAuth checkRequest() {
 
   policy::RequestFacts facts{};
   facts.cls = a.cls;
-  facts.apMode = s_net.setupApUp();
+  facts.apMode = requestOnSetupNetwork();
   facts.proxyOnly = s_auth.proxyOnly;
   facts.viaHttpsProxy = a.viaHttpsProxy;
   facts.loggedIn = a.method != policy::AuthMethod::None;
@@ -2356,7 +2366,7 @@ void handleAuthSettingsPost() {
   // Proxy-only must hold under the new MANUAL proxy list alone. The automatic
   // Moonraker entry can vanish and would lock the owner out. The access point
   // ignores proxy-only, so a save made there skips the check.
-  switch (policy::checkProxyOnlySave(proxyOnly, s_net.setupApUp(), s_req.viaHttpsProxy,
+  switch (policy::checkProxyOnlySave(proxyOnly, requestOnSetupNetwork(), s_req.viaHttpsProxy,
                                      ipValue(s_server.client().remoteIP()), proxies,
                                      proxyCount)) {
     case policy::ProxyOnlySave::Allowed:
