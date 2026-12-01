@@ -160,13 +160,57 @@ void test_status_klipper_label() {
   TEST_ASSERT_EQUAL_STRING("192.168.81.77", v.lines[3]);
 }
 
-void test_status_wifi_down_replaces_ip() {
+void test_status_wifi_down_shows_slashed_icon() {
   DisplayInput in = base();
   in.wifiUp = false;
   const DisplayView v = buildDisplayView(in);
-  TEST_ASSERT_EQUAL_STRING("Wi-Fi: reconnecting", v.lines[3]);
+  TEST_ASSERT_EQUAL(LinkIcon::WifiDown, v.link);
   TEST_ASSERT_EQUAL_UINT8(0, v.bars);
-  TEST_ASSERT_EQUAL(LastLine::Wifi, v.lastLine);
+  TEST_ASSERT_EQUAL_STRING("192.168.81.77", v.lines[3]);
+  TEST_ASSERT_EQUAL(LastLine::Ip, v.lastLine);
+}
+
+void test_status_wifi_icon_with_bars() {
+  DisplayInput in = base();
+  in.rssiDbm = -60;
+  const DisplayView v = buildDisplayView(in);
+  TEST_ASSERT_EQUAL(LinkIcon::Wifi, v.link);
+  TEST_ASSERT_TRUE(v.bars > 0);
+}
+
+void test_status_ethernet_icon() {
+  DisplayInput in = base();
+  in.wifiUp = false;
+  in.ethernet = true;
+  in.ip = "10.0.0.5";
+  const DisplayView v = buildDisplayView(in);
+  TEST_ASSERT_EQUAL(LinkIcon::Ethernet, v.link);
+  TEST_ASSERT_EQUAL_UINT8(0, v.bars);
+  TEST_ASSERT_EQUAL_STRING("10.0.0.5", v.lines[3]);
+  TEST_ASSERT_EQUAL(LastLine::Ip, v.lastLine);
+}
+
+void test_status_ethernet_no_link_icon() {
+  DisplayInput in = base();
+  in.wifiUp = false;
+  in.ethNoLink = true;
+  in.ip = "";
+  const DisplayView v = buildDisplayView(in);
+  TEST_ASSERT_EQUAL(LinkIcon::EthernetDown, v.link);
+  TEST_ASSERT_EQUAL_UINT8(0, v.bars);
+  for (int i = 0; i < 4; ++i) {
+    TEST_ASSERT_NULL(strstr(v.lines[i], "Wi-Fi"));
+    TEST_ASSERT_NULL(strstr(v.lines[i], "Ethernet"));
+  }
+}
+
+void test_ethernet_wins_over_wifi_flags() {
+  DisplayInput in = base();
+  in.wifiUp = false;
+  in.ethernet = true;
+  TEST_ASSERT_EQUAL(LinkIcon::Ethernet, buildDisplayView(in).link);
+  in.ethNoLink = true;
+  TEST_ASSERT_EQUAL(LinkIcon::Ethernet, buildDisplayView(in).link);
 }
 
 void test_status_iheater_lost_hides_stale_reading() {
@@ -188,11 +232,13 @@ void test_iheater_lost_hides_stale_fault() {
   TEST_ASSERT_EQUAL(Screen::Status, buildDisplayView(in).screen);
 }
 
-void test_wifi_down_beats_iheater_lost() {
+void test_wifi_down_keeps_iheater_line() {
   DisplayInput in = base();
   in.wifiUp = false;
   in.iheaterLost = true;
-  TEST_ASSERT_EQUAL_STRING("Wi-Fi: reconnecting", buildDisplayView(in).lines[3]);
+  const DisplayView v = buildDisplayView(in);
+  TEST_ASSERT_EQUAL_STRING("iHeater: no reply", v.lines[3]);
+  TEST_ASSERT_EQUAL(LinkIcon::WifiDown, v.link);
 }
 
 void test_iheater_lost_beats_klipper() {
@@ -322,6 +368,15 @@ void test_setup_beats_pairing() {
   TEST_ASSERT_EQUAL(Screen::Setup, buildDisplayView(in).screen);
 }
 
+void test_non_status_screens_have_no_link_icon() {
+  const DisplayView s = buildDisplayView(setupMode());
+  TEST_ASSERT_EQUAL(LinkIcon::None, s.link);
+  TEST_ASSERT_EQUAL_UINT8(0, s.bars);
+  const DisplayView f = buildDisplayView(faulted());
+  TEST_ASSERT_EQUAL(LinkIcon::None, f.link);
+  TEST_ASSERT_EQUAL_UINT8(0, f.bars);
+}
+
 void test_pairing_screen() {
   DisplayInput in = base();
   in.klipperSource = true;
@@ -346,6 +401,17 @@ DisplayView statusWith(const char *air, uint8_t bars, const char *last, LastLine
 void test_meaningful_ignores_air_bars_timer() {
   const DisplayView a = statusWith("Air 47\xC2\xB0" "C", 3, "23m left", LastLine::Timer);
   const DisplayView b = statusWith("Air 48\xC2\xB0" "C", 2, "22m left", LastLine::Timer);
+  TEST_ASSERT_FALSE(meaningfulChange(a, b));
+}
+
+void test_meaningful_link() {
+  DisplayView a = buildDisplayView(base());
+  DisplayView b = a;
+  b.link = LinkIcon::WifiDown;
+  TEST_ASSERT_TRUE(meaningfulChange(a, b));
+  b = a;
+  a.bars = 3;
+  b.bars = 1;
   TEST_ASSERT_FALSE(meaningfulChange(a, b));
 }
 
@@ -438,10 +504,14 @@ int main(int, char **) {
   RUN_TEST(test_status_air_rounds_negative);
   RUN_TEST(test_status_override_label);
   RUN_TEST(test_status_klipper_label);
-  RUN_TEST(test_status_wifi_down_replaces_ip);
+  RUN_TEST(test_status_wifi_down_shows_slashed_icon);
+  RUN_TEST(test_status_wifi_icon_with_bars);
+  RUN_TEST(test_status_ethernet_icon);
+  RUN_TEST(test_status_ethernet_no_link_icon);
+  RUN_TEST(test_ethernet_wins_over_wifi_flags);
   RUN_TEST(test_status_iheater_lost_hides_stale_reading);
   RUN_TEST(test_iheater_lost_hides_stale_fault);
-  RUN_TEST(test_wifi_down_beats_iheater_lost);
+  RUN_TEST(test_wifi_down_keeps_iheater_line);
   RUN_TEST(test_iheater_lost_beats_klipper);
   RUN_TEST(test_status_klipper_not_ready);
   RUN_TEST(test_status_timer_formats);
@@ -453,8 +523,10 @@ int main(int, char **) {
   RUN_TEST(test_setup_no_fit_shows_text);
   RUN_TEST(test_setup_qr_failed_shows_text);
   RUN_TEST(test_setup_beats_pairing);
+  RUN_TEST(test_non_status_screens_have_no_link_icon);
   RUN_TEST(test_pairing_screen);
   RUN_TEST(test_meaningful_ignores_air_bars_timer);
+  RUN_TEST(test_meaningful_link);
   RUN_TEST(test_meaningful_heating_change);
   RUN_TEST(test_meaningful_lastline_kind);
   RUN_TEST(test_meaningful_source_change);

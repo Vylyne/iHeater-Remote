@@ -44,7 +44,9 @@ enum class KlipperLink : uint8_t { Ready, Connecting, NotReady };
 enum class UpdateKind : uint8_t { None, Remote, Iheater };
 // What the status screen's last row says, for dimming: a change of kind is
 // meaningful, a timer counting down is not.
-enum class LastLine : uint8_t { Ip, Timer, Klipper, Wifi, Update, Iheater };
+enum class LastLine : uint8_t { Ip, Timer, Klipper, Update, Iheater };
+// The connection icon on the status screen.
+enum class LinkIcon : uint8_t { None, Wifi, WifiDown, Ethernet, EthernetDown };
 
 // The app's state as the display needs it. Pointers must stay valid until
 // buildDisplayView returns; null counts as "".
@@ -56,6 +58,8 @@ struct DisplayInput {
   bool qrFailed = false;  // the driver could not encode the QR: show the text layout
   bool wifiUp = false;  // station joined
   int rssiDbm = 0;
+  bool ethernet = false;   // the active link is Ethernet
+  bool ethNoLink = false;  // Ethernet build, Ethernet down, not on Wi-Fi or the setup network
   const char *ip = "";
   bool klipperSource = false;
   bool overrideActive = false;
@@ -87,7 +91,8 @@ struct DisplayInput {
 struct DisplayView {
   Screen screen = Screen::Status;
   char lines[4][kLineChars] = {};
-  uint8_t bars = 0;     // Status only
+  uint8_t bars = 0;     // Status only: Wi-Fi strength 0..4, 0 unless link is Wifi
+  LinkIcon link = LinkIcon::None;  // Status only
   bool showQr = false;  // Setup only
   char qrPayload[kQrMaxPayload + 12] = {};
   LastLine lastLine = LastLine::Ip;
@@ -106,7 +111,7 @@ struct ShiftOffset {
   uint8_t dx, dy;
 };
 
-// Status: the screen, rows 0 and 1 and the kind of last row count; the air
+// Status: the screen, rows 0 and 1, the link icon and the kind of last row count; the air
 // temperature, signal bars and a timer counting down do not. Other screens:
 // the screen or any row.
 bool meaningfulChange(const DisplayView &before, const DisplayView &after);

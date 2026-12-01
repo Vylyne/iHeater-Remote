@@ -176,9 +176,6 @@ void buildLastLine(const DisplayInput &in, DisplayView &v) {
   } else if (in.update == UpdateKind::Iheater) {
     v.lastLine = LastLine::Update;
     updateRow(v, "iHeater", in.updatePct);
-  } else if (!in.wifiUp) {
-    v.lastLine = LastLine::Wifi;
-    setRow(v, 3, "Wi-Fi: reconnecting");
   } else if (in.iheaterLost) {
     v.lastLine = LastLine::Iheater;
     setRow(v, 3, "iHeater: no reply");
@@ -210,7 +207,16 @@ void buildStatus(const DisplayInput &in, DisplayView &v) {
     setRow(v, 1, "Off");
   if (in.airT10 != kNoReading && !in.iheaterLost)
     snprintf(v.lines[2], kLineChars, "Air %d\xC2\xB0" "C", roundT10(in.airT10));
-  v.bars = rssiBars(in.rssiDbm, in.wifiUp);
+  if (in.ethernet) {
+    v.link = LinkIcon::Ethernet;
+  } else if (in.ethNoLink) {
+    v.link = LinkIcon::EthernetDown;
+  } else if (in.wifiUp) {
+    v.link = LinkIcon::Wifi;
+    v.bars = rssiBars(in.rssiDbm, true);
+  } else {
+    v.link = LinkIcon::WifiDown;
+  }
   buildLastLine(in, v);
 }
 
@@ -234,7 +240,8 @@ bool meaningfulChange(const DisplayView &before, const DisplayView &after) {
   const size_t rows = before.screen == Screen::Status ? 2 : 4;
   for (size_t i = 0; i < rows; ++i)
     if (strcmp(before.lines[i], after.lines[i]) != 0) return true;
-  if (before.screen == Screen::Status) return before.lastLine != after.lastLine;
+  if (before.screen == Screen::Status)
+    return before.link != after.link || before.lastLine != after.lastLine;
   return before.showQr != after.showQr;
 }
 
