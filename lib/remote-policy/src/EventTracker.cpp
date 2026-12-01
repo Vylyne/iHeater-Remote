@@ -33,13 +33,29 @@ size_t EventTracker::update(const TrackedState &now, TrackedEvent *out, size_t m
   Sink sink{out, max};
   char buf[96];
 
+  if (now.ethUp != p.ethUp) {
+    if (now.ethUp) {
+      const bool wifiWasOn = p.wifi == WifiState::Joined || p.wifi == WifiState::Ap;
+      snprintf(buf, sizeof buf, wifiWasOn ? "Ethernet back at %s, Wi-Fi off"
+                                          : "Ethernet connected at %s",
+               now.ethIp);
+      sink.add(EventKind::Info, buf);
+    } else {
+      sink.add(EventKind::Warn, "Ethernet lost");
+    }
+  }
+
   if (now.wifi != p.wifi) {
-    if (now.wifi == WifiState::Joined) {
-      sink.add(EventKind::Info, "Wi-Fi connected");
+    if (now.wifi == WifiState::Off) {
+      // Wi-Fi stopped on purpose; the Ethernet event says it.
+    } else if (now.wifi == WifiState::Joined) {
+      sink.add(now.ethBuild ? EventKind::Warn : EventKind::Info,
+               now.ethBuild ? "Switched to Wi-Fi" : "Wi-Fi connected");
     } else if (now.wifi == WifiState::Lost && p.wifi == WifiState::Joined) {
       sink.add(EventKind::Warn, "Wi-Fi lost");
     } else if (now.wifi == WifiState::Ap) {
-      sink.add(EventKind::Warn, "Hotspot started");
+      sink.add(EventKind::Warn,
+               now.ethBuild ? "Switched to the setup network" : "Hotspot started");
     }
   }
 

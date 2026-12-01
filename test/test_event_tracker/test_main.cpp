@@ -304,6 +304,69 @@ void test_unpair_reason_other() {
                            unpairReasonText("no heater_iheater_remote found"));
 }
 
+void test_ethernet_connected_event() {
+  TrackedState a, b;
+  a.ethBuild = b.ethBuild = true;
+  a.wifi = b.wifi = WifiState::Off;
+  b.ethUp = true;
+  strcpy(b.ethIp, "192.168.1.50");
+  expectOne(a, b, EventKind::Info, "Ethernet connected at 192.168.1.50");
+}
+
+void test_ethernet_lost_event() {
+  TrackedState a, b;
+  a.ethBuild = b.ethBuild = true;
+  a.wifi = b.wifi = WifiState::Off;
+  a.ethUp = true;
+  strcpy(a.ethIp, "192.168.1.50");
+  expectOne(a, b, EventKind::Warn, "Ethernet lost");
+}
+
+void test_switched_to_wifi_on_eth_build() {
+  TrackedState a, b;
+  a.ethBuild = b.ethBuild = true;
+  a.wifi = WifiState::Connecting;
+  b.wifi = WifiState::Joined;
+  expectOne(a, b, EventKind::Warn, "Switched to Wi-Fi");
+}
+
+void test_switched_to_setup_on_eth_build() {
+  TrackedState a, b;
+  a.ethBuild = b.ethBuild = true;
+  a.wifi = WifiState::Connecting;
+  b.wifi = WifiState::Ap;
+  expectOne(a, b, EventKind::Warn, "Switched to the setup network");
+}
+
+void test_ethernet_back_wifi_off() {
+  TrackedState a, b;
+  a.ethBuild = b.ethBuild = true;
+  a.wifi = WifiState::Joined;
+  b.wifi = WifiState::Off;
+  b.ethUp = true;
+  strcpy(b.ethIp, "10.0.0.7");
+  expectOne(a, b, EventKind::Info, "Ethernet back at 10.0.0.7, Wi-Fi off");
+  a.wifi = WifiState::Ap;
+  expectOne(a, b, EventKind::Info, "Ethernet back at 10.0.0.7, Wi-Fi off");
+}
+
+void test_wifi_off_logs_nothing() {
+  TrackedState a, b;
+  a.ethBuild = b.ethBuild = true;
+  a.wifi = WifiState::Joined;
+  b.wifi = WifiState::Off;
+  TrackedEvent ev[8];
+  TEST_ASSERT_EQUAL_UINT(0, step(a, b, ev));
+}
+
+void test_c3_wifi_texts_unchanged() {
+  TrackedState a, b;
+  b.wifi = WifiState::Joined;
+  expectOne(a, b, EventKind::Info, "Wi-Fi connected");
+  b.wifi = WifiState::Ap;
+  expectOne(a, b, EventKind::Warn, "Hotspot started");
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_first_update_from_defaults);
@@ -340,5 +403,12 @@ int main(int, char **) {
   RUN_TEST(test_target_text_boot_skipped);
   RUN_TEST(test_unpair_reason_not_paired);
   RUN_TEST(test_unpair_reason_other);
+  RUN_TEST(test_ethernet_connected_event);
+  RUN_TEST(test_ethernet_lost_event);
+  RUN_TEST(test_switched_to_wifi_on_eth_build);
+  RUN_TEST(test_switched_to_setup_on_eth_build);
+  RUN_TEST(test_ethernet_back_wifi_off);
+  RUN_TEST(test_wifi_off_logs_nothing);
+  RUN_TEST(test_c3_wifi_texts_unchanged);
   return UNITY_END();
 }

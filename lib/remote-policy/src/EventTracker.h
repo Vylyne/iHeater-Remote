@@ -8,10 +8,13 @@
 
 namespace iheaterlink::policy {
 
-enum class WifiState : uint8_t { Connecting, Joined, Lost, Ap };
+enum class WifiState : uint8_t { Connecting, Joined, Lost, Ap, Off };  // Off: Ethernet is the link
 enum class MoonState : uint8_t { Off, Disconnected, Connecting, NotReady, Ready };
 
 struct TrackedState {
+  bool ethBuild = false;  // this build has Ethernet
+  bool ethUp = false;
+  char ethIp[16] = {};
   WifiState wifi = WifiState::Connecting;
   MoonState moon = MoonState::Off;  // Off while the source is Manual
   bool paired = false;              // MoonrakerLink::heaterObject() non-empty
