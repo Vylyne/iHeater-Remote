@@ -3,6 +3,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "NetPolicy.h"
+
 // Pure target-selection policy for iHeater Remote. No Arduino dependency.
 namespace iheaterlink::policy {
 
@@ -23,9 +25,6 @@ bool validRange(int minC, int maxC);
 float clampTargetC(float requestedC, TargetRange r);
 
 // --- Wi-Fi supervisor -------------------------------------------------------
-constexpr uint32_t kStaReconnectMs = 30000;
-constexpr uint32_t kApRetryMs = 120000;
-
 enum class WifiAction : uint8_t { None, Reconnect, RetryFromAp };
 
 // Station mode: reconnect every kStaReconnectMs while down. AP fallback with
