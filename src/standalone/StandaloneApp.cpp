@@ -22,6 +22,7 @@
 #include <WebSocketsServer.h>
 #include <WiFi.h>
 #include <esp_system.h>
+#include <sdkconfig.h>
 #include <string.h>
 
 #if __has_include("secrets.h")
@@ -31,6 +32,7 @@
 #include "controller/RmtOutputAdapter.h"
 #include <AuthCrypto.h>
 #include <AuthPolicy.h>
+#include <AppImage.h>
 #include <AuthState.h>
 #include <EventTracker.h>
 #include <FirmwareImage.h>
@@ -144,6 +146,7 @@ uint32_t s_timerOffAtMs = 0;
 uint32_t s_restartAtMs = 0;
 bool s_otaActive = false;
 bool s_otaOk = false;
+bool s_otaBegun = false;  // first chunk passed the chip check and Update.begin ran
 size_t s_otaBytesWritten = 0;
 String s_otaError;
 // A refused OTA upload (an iHeater update is running) must not touch Update.
@@ -1638,7 +1641,7 @@ void handleWifiClearPost() {
 
 void handleOtaPost() {
   if (s_otaRefused) {
-    sendJsonError(409, kUpdateRunningMessage);
+    sendJsonError(409, s_otaError.c_str());
     return;
   }
   if (Update.hasError() || !s_otaOk) {
@@ -1664,38 +1667,63 @@ void handleOtaPost() {
   s_server.send(200, "application/json", out);
 }
 
+// A refused firmware file (wrong chip, not an image, empty). No heat change,
+// no Update.begin, and nothing that looks like an update in progress.
+void refuseOtaFile(policy::AppImageCheck check, uint16_t foundChip) {
+  char message[96];
+  policy::appImageMessage(check, foundChip, message, sizeof message);
+  s_otaRefused = true;
+  s_otaError = message;
+  Serial.printf("[REMOTE] OTA refused: %s\n", message);
+  feedRecord(policy::EventKind::Error, "Remote update failed: %s", message);
+}
+
 void handleOtaUpload() {
   HTTPUpload &upload = s_server.upload();
 
   if (upload.status == UPLOAD_FILE_START) {
     s_otaOk = false;
     s_otaBytesWritten = 0;
+    s_otaBegun = false;
     s_otaRefused = s_uart.flashBusy();
+    s_otaError = "";
     if (s_otaRefused) {
       // The Remote must not restart under a running iHeater update.
       s_otaError = kUpdateRunningMessage;
-      return;
-    }
-    s_otaActive = true;
-    s_otaError = "";
-
-    // Pulse stops heat before the image is written. The UART output keeps its
-    // target: the iHeater holds it while the Remote restarts, and the boot
-    // recovery (Klipper read-back, Manual RTC record) picks it up again.
-    if (s_outputKind == OutputKind::Pulse)
-      applyMode(0, "ota:start", false);
-    feedRecord(policy::EventKind::Action, "Remote update started");
-    Serial.printf("[REMOTE] OTA upload start filename=%s\n",
-                  upload.filename.c_str());
-
-    if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) {
-      s_otaError = Update.errorString();
-      Serial.printf("[REMOTE] OTA begin failed: %s\n", s_otaError.c_str());
-      feedRecord(policy::EventKind::Error, "Remote update failed: %s", s_otaError.c_str());
     }
   } else if (s_otaRefused) {
+    if (upload.status == UPLOAD_FILE_ABORTED) s_otaActive = false;
     return;
   } else if (upload.status == UPLOAD_FILE_WRITE) {
+    if (!s_otaBegun) {
+      // The first chunk carries the image header. Check it before anything
+      // changes: a wrong file must not stop heat or start an update.
+      uint16_t foundChip = 0;
+      const policy::AppImageCheck check = policy::checkAppImage(
+          upload.buf, upload.currentSize, CONFIG_IDF_FIRMWARE_CHIP_ID, foundChip);
+      if (check != policy::AppImageCheck::Ok) {
+        refuseOtaFile(check, foundChip);
+        return;
+      }
+
+      s_otaBegun = true;
+      s_otaActive = true;
+
+      // Pulse stops heat before the image is written. The UART output keeps its
+      // target: the iHeater holds it while the Remote restarts, and the boot
+      // recovery (Klipper read-back, Manual RTC record) picks it up again.
+      if (s_outputKind == OutputKind::Pulse)
+        applyMode(0, "ota:start", false);
+      feedRecord(policy::EventKind::Action, "Remote update started");
+      Serial.printf("[REMOTE] OTA upload start filename=%s\n",
+                    upload.filename.c_str());
+
+      if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) {
+        s_otaError = Update.errorString();
+        Serial.printf("[REMOTE] OTA begin failed: %s\n", s_otaError.c_str());
+        feedRecord(policy::EventKind::Error, "Remote update failed: %s", s_otaError.c_str());
+      }
+    }
     if (!Update.hasError()) {
       const size_t written = Update.write(upload.buf, upload.currentSize);
       s_otaBytesWritten += written;
@@ -1706,6 +1734,12 @@ void handleOtaUpload() {
       }
     }
   } else if (upload.status == UPLOAD_FILE_END) {
+    if (!s_otaBegun) {
+      // No data arrived: an empty file is too short to be firmware.
+      uint16_t foundChip = 0;
+      refuseOtaFile(policy::AppImageCheck::TooShort, foundChip);
+      return;
+    }
     if (!Update.hasError() && Update.end(true)) {
       s_otaOk = true;
       s_otaError = "";
@@ -1720,12 +1754,14 @@ void handleOtaUpload() {
     }
     s_otaActive = false;
   } else if (upload.status == UPLOAD_FILE_ABORTED) {
-    Update.abort();
+    if (s_otaBegun) {
+      Update.abort();
+      s_otaOk = false;
+      s_otaError = "upload aborted";
+      Serial.println("[REMOTE] OTA upload aborted");
+      feedRecord(policy::EventKind::Error, "Remote update failed: %s", s_otaError.c_str());
+    }
     s_otaActive = false;
-    s_otaOk = false;
-    s_otaError = "upload aborted";
-    Serial.println("[REMOTE] OTA upload aborted");
-    feedRecord(policy::EventKind::Error, "Remote update failed: %s", s_otaError.c_str());
   }
 }
 
