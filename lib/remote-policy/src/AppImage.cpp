@@ -46,4 +46,22 @@ size_t appImageMessage(AppImageCheck r, uint16_t foundChip, char *out, size_t ca
   return strlen(out);
 }
 
+size_t appImageEventText(AppImageCheck r, uint16_t foundChip, char *out, size_t cap) {
+  if (out == nullptr || cap == 0) return 0;
+  switch (r) {
+    case AppImageCheck::Ok:
+      out[0] = '\0';
+      break;
+    case AppImageCheck::WrongChip:
+      snprintf(out, cap, "Update refused: firmware for %s", espChipName(foundChip));
+      break;
+    case AppImageCheck::TooShort:
+    case AppImageCheck::NotEspImage:
+      snprintf(out, cap, "Update refused: not Remote firmware");
+      break;
+  }
+  out[cap - 1] = '\0';
+  return strlen(out);
+}
+
 }  // namespace iheaterlink::policy

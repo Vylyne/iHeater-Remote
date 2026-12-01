@@ -1675,7 +1675,9 @@ void refuseOtaFile(policy::AppImageCheck check, uint16_t foundChip) {
   s_otaRefused = true;
   s_otaError = message;
   Serial.printf("[REMOTE] OTA refused: %s\n", message);
-  feedRecord(policy::EventKind::Error, "Remote update failed: %s", message);
+  char eventText[policy::kEventTextMax + 1];
+  policy::appImageEventText(check, foundChip, eventText, sizeof eventText);
+  feedRecord(policy::EventKind::Error, "%s", eventText);
 }
 
 void handleOtaUpload() {

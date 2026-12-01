@@ -80,6 +80,30 @@ void test_message_truncates_safely() {
   TEST_ASSERT_EQUAL(0, (int)appImageMessage(AppImageCheck::WrongChip, 5, buf, 0));
 }
 
+void test_event_text_wrong_chip() {
+  char buf[64];
+  size_t n = appImageEventText(AppImageCheck::WrongChip, 5, buf, sizeof buf);
+  TEST_ASSERT_EQUAL_STRING("Update refused: firmware for ESP32-C3", buf);
+  TEST_ASSERT_EQUAL((int)strlen(buf), (int)n);
+}
+
+void test_event_text_not_firmware() {
+  char buf[64];
+  appImageEventText(AppImageCheck::TooShort, 0, buf, sizeof buf);
+  TEST_ASSERT_EQUAL_STRING("Update refused: not Remote firmware", buf);
+  appImageEventText(AppImageCheck::NotEspImage, 0, buf, sizeof buf);
+  TEST_ASSERT_EQUAL_STRING("Update refused: not Remote firmware", buf);
+}
+
+void test_event_text_ok_empty_and_truncates() {
+  char buf[12] = "xxx";
+  TEST_ASSERT_EQUAL(0, (int)appImageEventText(AppImageCheck::Ok, 9, buf, sizeof buf));
+  TEST_ASSERT_EQUAL_STRING("", buf);
+  appImageEventText(AppImageCheck::WrongChip, 5, buf, sizeof buf);
+  TEST_ASSERT_EQUAL(11, (int)strlen(buf));
+  TEST_ASSERT_EQUAL(0, (int)appImageEventText(AppImageCheck::WrongChip, 5, buf, 0));
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_app_image_ok);
@@ -89,5 +113,8 @@ int main(int, char **) {
   RUN_TEST(test_ok_message_empty);
   RUN_TEST(test_chip_names);
   RUN_TEST(test_message_truncates_safely);
+  RUN_TEST(test_event_text_wrong_chip);
+  RUN_TEST(test_event_text_not_firmware);
+  RUN_TEST(test_event_text_ok_empty_and_truncates);
   return UNITY_END();
 }

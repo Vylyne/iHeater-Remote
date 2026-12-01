@@ -23,4 +23,8 @@ const char *espChipName(uint16_t chipId);
 // cap > 0. Returns the length written, excluding the terminator.
 size_t appImageMessage(AppImageCheck r, uint16_t foundChip, char *out, size_t cap);
 
+// Short text for the event log (fits kEventTextMax), so the chip name is not
+// cut off. Empty for Ok. Same termination rules as appImageMessage.
+size_t appImageEventText(AppImageCheck r, uint16_t foundChip, char *out, size_t cap);
+
 }  // namespace iheaterlink::policy
