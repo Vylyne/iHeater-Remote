@@ -40,36 +40,6 @@ void test_clamp_above_max() {
   TEST_ASSERT_EQUAL_FLOAT(70.0f, clampTargetC(85.0f, TargetRange{45, 70}));
 }
 
-void test_wifi_connected_none() {
-  TEST_ASSERT_TRUE(wifiSupervisorAction(false, true, true, 100000, 0) == WifiAction::None);
-}
-
-void test_wifi_sta_reconnect_due() {
-  TEST_ASSERT_TRUE(wifiSupervisorAction(false, true, false, 30000, 0) == WifiAction::Reconnect);
-}
-
-void test_wifi_sta_reconnect_not_due() {
-  TEST_ASSERT_TRUE(wifiSupervisorAction(false, true, false, 29999, 0) == WifiAction::None);
-}
-
-void test_wifi_ap_retry_due() {
-  TEST_ASSERT_TRUE(wifiSupervisorAction(true, true, false, 120000, 0) == WifiAction::RetryFromAp);
-}
-
-void test_wifi_ap_retry_not_due() {
-  TEST_ASSERT_TRUE(wifiSupervisorAction(true, true, false, 119999, 0) == WifiAction::None);
-}
-
-void test_wifi_ap_no_credentials() {
-  TEST_ASSERT_TRUE(wifiSupervisorAction(true, false, false, 500000, 0) == WifiAction::None);
-}
-
-void test_wifi_wraparound() {
-  TEST_ASSERT_TRUE(wifiSupervisorAction(false, true, false, 5, 0xFFFFFFF0u) == WifiAction::None);
-  TEST_ASSERT_TRUE(wifiSupervisorAction(false, true, false, 30000, 0xFFFFFFF0u) ==
-                   WifiAction::Reconnect);
-}
-
 void test_link_loss_within_grace() {
   TEST_ASSERT_FALSE(cutHeatForLinkLoss(true, true, false, 599999, 0, 600000));
 }
@@ -690,13 +660,6 @@ int main() {
   RUN_TEST(test_keep_stored_api_key);
   RUN_TEST(test_handshake_hint);
   RUN_TEST(test_connect_failure_tls_hint);
-  RUN_TEST(test_wifi_connected_none);
-  RUN_TEST(test_wifi_sta_reconnect_due);
-  RUN_TEST(test_wifi_sta_reconnect_not_due);
-  RUN_TEST(test_wifi_ap_retry_due);
-  RUN_TEST(test_wifi_ap_retry_not_due);
-  RUN_TEST(test_wifi_ap_no_credentials);
-  RUN_TEST(test_wifi_wraparound);
   RUN_TEST(test_link_loss_within_grace);
   RUN_TEST(test_link_loss_after_grace);
   RUN_TEST(test_link_loss_healthy);

@@ -3,7 +3,7 @@
 #include <string.h>
 
 #include <AuthPolicy.h>
-#include <WiFi.h>
+#include <Network.h>
 
 #include "standalone/MoonrakerCa.h"
 #include <UartRegisters.h>
@@ -248,7 +248,7 @@ void MoonrakerLink::onConnected() {
   // The address the library just connected to: a literal, or the cached lookup.
   IPAddress addr;
   if (!addr.fromString(settings_.host)) {
-    if (!WiFi.hostByName(settings_.host.c_str(), addr)) addr = IPAddress();
+    if (!Network.hostByName(settings_.host.c_str(), addr)) addr = IPAddress();
   }
   const uint32_t value = (static_cast<uint32_t>(addr[0]) << 24) |
                          (static_cast<uint32_t>(addr[1]) << 16) |

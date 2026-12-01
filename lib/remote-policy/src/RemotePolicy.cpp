@@ -19,22 +19,6 @@ float clampTargetC(float requestedC, TargetRange r) {
   return requestedC;
 }
 
-WifiAction wifiSupervisorAction(bool apMode, bool hasCredentials,
-                                bool staConnected, uint32_t nowMs,
-                                uint32_t lastAttemptMs) {
-  if (staConnected) {
-    return WifiAction::None;
-  }
-  const uint32_t elapsed = static_cast<uint32_t>(nowMs - lastAttemptMs);
-  if (!apMode) {
-    return elapsed >= kStaReconnectMs ? WifiAction::Reconnect : WifiAction::None;
-  }
-  if (hasCredentials && elapsed >= kApRetryMs) {
-    return WifiAction::RetryFromAp;
-  }
-  return WifiAction::None;
-}
-
 bool cutHeatForLinkLoss(bool printerSourceActive, bool heatingFromPrinter,
                         bool linkHealthy, uint32_t nowMs,
                         uint32_t linkDownSinceMs, uint32_t graceMs) {

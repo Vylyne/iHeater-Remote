@@ -5,6 +5,7 @@
 #include "standalone/DiagPage.h"
 #include "standalone/EventFeed.h"
 #include "standalone/MoonrakerLink.h"
+#include "standalone/NetLink.h"
 #include "standalone/OledDisplay.h"
 #include "standalone/RemoteDashboard.h"
 #include "standalone/RemoteSettings.h"
@@ -13,14 +14,12 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
-#include <DNSServer.h>
 #include <IPAddress.h>
 #include <LittleFS.h>
 #include <Preferences.h>
 #include <Update.h>
 #include <WebServer.h>
 #include <WebSocketsServer.h>
-#include <WiFi.h>
 #include <esp_system.h>
 #include <sdkconfig.h>
 #include <string.h>
@@ -62,42 +61,28 @@ namespace standalone {
 namespace {
 
 constexpr uint8_t kMaxMode = 7;
-constexpr uint32_t kWifiConnectTimeoutMs = 15000;
 constexpr uint32_t kRestartDelayMs = 800;
 constexpr uint32_t kButtonDebounceMs = 30;
 constexpr uint32_t kMultiClickWindowMs = 650;
 constexpr uint32_t kLedOnMs = 80;
 constexpr uint32_t kLedOffMs = 120;
 constexpr uint32_t kLedPauseMs = 1600;
-constexpr uint16_t kDnsPort = 53;
 constexpr uint16_t kMaxTimerMinutes = 24 * 60;
 constexpr size_t kMaxWifiSsidLen = 32;
 constexpr size_t kMaxWifiPasswordLen = 64;
 
 const char *kPrefsNamespace = "iheater-remote";
-const char *kWifiSsidKey = "ssid";
-const char *kWifiPasswordKey = "pass";
 const char *kMinTargetKey = "min-target";
 const char *kMaxTargetKey = "max-target";
 const char *kTxPowerKey = "tx-power";
 
-#ifdef IHEATER_WIFI_TX_POWER
-constexpr int kDefaultTxPower = IHEATER_WIFI_TX_POWER;
-#else
-constexpr int kDefaultTxPower = WIFI_POWER_8_5dBm;
-#endif
-constexpr uint32_t kRssiSampleMs = 5000;
 constexpr uint32_t kHeapLogMs = 60000;
-
-const IPAddress kApIp(192, 168, 4, 1);
-const IPAddress kApGateway(192, 168, 4, 1);
-const IPAddress kApSubnet(255, 255, 255, 0);
 
 const float kModeTempsC[] = {
     0.0f, 55.0f, 60.0f, 65.0f, 70.0f, 75.0f, 80.0f, 85.0f,
 };
 
-DNSServer s_dnsServer;
+NetLink s_net;
 WebServer s_server(80);
 StatusSocket s_statusSocket(81);
 
@@ -137,10 +122,6 @@ policy::LoginLockout s_lockout;
 policy::RunningHours s_hours;
 
 uint8_t s_mode = 0;
-bool s_apMode = false;
-String s_apSsid;
-String s_stationSsid;
-String s_wifiCredentialSource = "none";
 uint16_t s_timerMinutes = 0;
 uint32_t s_timerOffAtMs = 0;
 uint32_t s_restartAtMs = 0;
@@ -158,10 +139,7 @@ String s_targetSource = "manual";
 String s_setupNotice;
 // Last loop() pass on which the active printer link was healthy.
 uint32_t s_linkHealthyAtMs = 0;
-uint32_t s_wifiLastAttemptMs = 0;
-int s_txPower = kDefaultTxPower;
-int s_wifiRssi = 0;
-uint32_t s_wifiRssiAtMs = 0;
+int s_txPower = NetLink::defaultTxPower();
 uint32_t s_heapLogAtMs = 0;
 
 // The iHeater firmware image, held in RAM from upload until it is flashed. The
@@ -212,25 +190,6 @@ uint8_t s_ledFlashesDone = 0;
 uint32_t s_ledNextAtMs = 0;
 bool s_ledSolid = false;
 uint32_t s_ledSolidUntilMs = 0;
-
-void applyTxPower(const char *context) {
-  const bool ok = WiFi.setTxPower(static_cast<wifi_power_t>(s_txPower));
-  Serial.printf("[WIFI] TX power %s power=%d context=%s\n",
-                ok ? "set" : "not-set", s_txPower, context);
-}
-
-// Sampled every few seconds so signal jitter does not trigger a status
-// push on every 250 ms check.
-int wifiRssi() {
-  if (s_apMode || WiFi.status() != WL_CONNECTED)
-    return 0;
-  const uint32_t now = millis();
-  if (s_wifiRssi == 0 || now - s_wifiRssiAtMs >= kRssiSampleMs) {
-    s_wifiRssi = WiFi.RSSI();
-    s_wifiRssiAtMs = now;
-  }
-  return s_wifiRssi;
-}
 
 bool ledEnabled() { return IHEATER_STATUS_LED_PIN != 0xFF; }
 void resetLedPattern();
@@ -422,66 +381,7 @@ uint32_t timerRemainingSeconds() {
   return ((uint32_t)remainingMs + 999u) / 1000u;
 }
 
-String localIpString() {
-  return s_apMode ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
-}
-
-const char *wifiModeString() { return s_apMode ? "ap" : "sta"; }
-
-bool loadStoredWifiCredentials(String &ssid, String &password) {
-  Preferences prefs;
-  if (!prefs.begin(kPrefsNamespace, true))
-    return false;
-
-  ssid = prefs.getString(kWifiSsidKey, "");
-  password = prefs.getString(kWifiPasswordKey, "");
-  prefs.end();
-
-  ssid.trim();
-  return ssid.length() > 0;
-}
-
-bool loadWifiCredentials(String &ssid, String &password, String &source) {
-  if (loadStoredWifiCredentials(ssid, password)) {
-    source = "stored";
-    return true;
-  }
-
-#if defined(WIFI_SSID) && defined(WIFI_PASSWORD)
-  ssid = WIFI_SSID;
-  password = WIFI_PASSWORD;
-  ssid.trim();
-  if (ssid.length() > 0) {
-    source = "build";
-    return true;
-  }
-#endif
-
-  source = "none";
-  return false;
-}
-
-bool saveStoredWifiCredentials(const String &ssid, const String &password) {
-  Preferences prefs;
-  if (!prefs.begin(kPrefsNamespace, false))
-    return false;
-
-  const bool ok = prefs.putString(kWifiSsidKey, ssid) > 0 &&
-                  prefs.putString(kWifiPasswordKey, password) >= 0;
-  prefs.end();
-  return ok;
-}
-
-bool clearStoredWifiCredentials() {
-  Preferences prefs;
-  if (!prefs.begin(kPrefsNamespace, false))
-    return false;
-
-  prefs.remove(kWifiSsidKey);
-  prefs.remove(kWifiPasswordKey);
-  prefs.end();
-  return true;
-}
+const char *wifiModeString() { return s_net.setupApUp() ? "ap" : "sta"; }
 
 // Target range and transmit power.
 void loadDeviceSettings() {
@@ -490,7 +390,7 @@ void loadDeviceSettings() {
     return;
   const uint8_t minTarget = prefs.getUChar(kMinTargetKey, policy::kDefaultMinC);
   const uint8_t maxTarget = prefs.getUChar(kMaxTargetKey, policy::kDefaultMaxC);
-  const int txPower = prefs.getInt(kTxPowerKey, kDefaultTxPower);
+  const int txPower = prefs.getInt(kTxPowerKey, NetLink::defaultTxPower());
   prefs.end();
   if (policy::validTxPower(txPower))
     s_txPower = txPower;
@@ -667,46 +567,6 @@ void updateHeapLog() {
                 s_moonraker.stateString());
 }
 
-// Station mode: reconnect every 30 s while down. AP fallback with saved
-// credentials: retry them in AP+STA every 2 min, and drop the AP once joined.
-void updateWifiSupervisor() {
-  const uint32_t now = millis();
-  if (WiFi.status() == WL_CONNECTED) {
-    s_wifiLastAttemptMs = now;
-    if (s_apMode) {
-      Serial.printf("[REMOTE] WiFi joined from AP mode IP=%s, stopping AP\n",
-                    WiFi.localIP().toString().c_str());
-      s_dnsServer.stop();
-      WiFi.softAPdisconnect(true);
-      WiFi.mode(WIFI_STA);
-      applyTxPower("remote-sta");
-      s_apMode = false;
-    }
-    return;
-  }
-  const policy::WifiAction action = policy::wifiSupervisorAction(
-      s_apMode, s_stationSsid.length() > 0, false, now, s_wifiLastAttemptMs);
-  if (action == policy::WifiAction::Reconnect) {
-    Serial.println("[REMOTE] WiFi down, reconnecting");
-    WiFi.reconnect();
-    s_wifiLastAttemptMs = now;
-  } else if (action == policy::WifiAction::RetryFromAp) {
-    s_wifiLastAttemptMs = now;
-    String ssid;
-    String password;
-    String source;
-    if (!loadWifiCredentials(ssid, password, source))
-      return;
-    if (WiFi.getMode() != WIFI_AP_STA)
-      WiFi.mode(WIFI_AP_STA);
-    else
-      WiFi.disconnect(false);
-    WiFi.begin(ssid.c_str(), password.c_str());
-    applyTxPower("remote-ap-sta");
-    Serial.printf("[REMOTE] AP mode, retrying WiFi SSID=%s\n", ssid.c_str());
-  }
-}
-
 bool isIpLiteral(const String &host) {
   for (size_t i = 0; i < host.length(); ++i) {
     const char c = host[i];
@@ -717,14 +577,14 @@ bool isIpLiteral(const String &host) {
 }
 
 bool captiveRedirectIfNeeded() {
-  if (!s_apMode)
+  if (!s_net.setupApUp())
     return false;
 
   const String host = s_server.hostHeader();
   if (host.length() == 0 || isIpLiteral(host))
     return false;
 
-  s_server.sendHeader("Location", String("http://") + kApIp.toString() + "/",
+  s_server.sendHeader("Location", String("http://") + NetLink::setupApAddress().toString() + "/",
                       true);
   s_server.send(302, "text/plain", "");
   return true;
@@ -794,7 +654,7 @@ void handleSetupPage() {
     page.replace("__RANGE_NOTES__",
                  "<p class=note>These values do not change any setting on the iHeater. Stock v0.5.0 firmware accepts 45–90 and faults when the air reaches 90.</p><p class=note>Min must not be lower than your iHeater's minimum: lower targets are ignored by the iHeater, which keeps its previous target.</p><p class=note>We recommend a Max no higher than 80 (10 °C below the iHeater's MAX_AIR_TEMP).</p>");
   }
-  const int rssi = wifiRssi();
+  const int rssi = s_net.rssi();
   page.replace("__RSSI__", rssi ? String(rssi) + " dBm" : String("not connected"));
   const bool klipper = klipperSource();
   page.replace("__MANUAL__", klipper ? "" : "selected");
@@ -809,7 +669,7 @@ void handleSetupPage() {
   // Stored, user-supplied values go last so they cannot fill a placeholder.
   page.replace("__PAIR_TOKEN__", token);
   page.replace("__MOON_HOST__", htmlEscape(s_settings.moon.host.c_str()));
-  page.replace("__SSID__", htmlEscape(s_stationSsid.c_str()));
+  page.replace("__SSID__", htmlEscape(s_net.configuredSsid().c_str()));
   // The Security card: its stored values are escaped and go in last too.
   page.replace("__AUTO_CHK__", s_auth.autoProxy ? "checked" : "");
   page.replace("__HDR_CHK__", s_auth.headerLogin ? "checked" : "");
@@ -1094,13 +954,13 @@ policy::DisplayInput displayInput() {
   static String ip;
   static char token[policy::kPairTokenLen + 2];
   policy::DisplayInput in;
-  ip = localIpString();
-  in.apMode = s_apMode;
-  in.apSsid = s_apSsid.c_str();
+  ip = s_net.ip();
+  in.apMode = s_net.setupApUp();
+  in.apSsid = s_net.setupSsid().c_str();
   in.apPassword = IHEATER_AP_PASSWORD;
   in.apIp = ip.c_str();
-  in.wifiUp = !s_apMode && WiFi.status() == WL_CONNECTED;
-  in.rssiDbm = wifiRssi();
+  in.wifiUp = !s_net.setupApUp() && s_net.staJoined();
+  in.rssiDbm = s_net.rssi();
   in.ip = ip.c_str();
   in.klipperSource = klipperSource();
   in.overrideActive = s_override.active();
@@ -1164,12 +1024,12 @@ String statusJson() {
   doc["targetSource"] = s_targetSource;
   doc["rmtEnabled"] = s_output->isEnabled();
   doc["wifiMode"] = wifiModeString();
-  doc["ip"] = localIpString();
-  doc["ssid"] = s_apMode ? s_apSsid : WiFi.SSID();
+  doc["ip"] = s_net.ip();
+  doc["ssid"] = s_net.ssid();
   doc["wifiTxPower"] = s_txPower;
-  doc["wifiRssi"] = wifiRssi();
-  doc["configuredWifiSsid"] = s_stationSsid;
-  doc["wifiCredentialSource"] = s_wifiCredentialSource;
+  doc["wifiRssi"] = s_net.rssi();
+  doc["configuredWifiSsid"] = s_net.configuredSsid();
+  doc["wifiCredentialSource"] = s_net.credentialSource();
   doc["restartPending"] = s_restartAtMs != 0;
   doc["otaActive"] = s_otaActive;
   doc["otaOk"] = s_otaOk;
@@ -1562,19 +1422,17 @@ void handleSetupPost() {
     }
     // An empty Wi-Fi password preserves the stored password only when the SSID
     // is unchanged; a new network still needs its password.
-    if (!password.length() && ssid != s_stationSsid) {
+    if (!password.length() && ssid != s_net.configuredSsid()) {
       s_server.send(400, "text/plain", "Enter the password for a new Wi-Fi network.");
       return;
     }
     String storedPassword;
     if (!password.length())
-      loadStoredWifiCredentials(s_stationSsid, storedPassword);
-    if (!saveStoredWifiCredentials(ssid, password.length() ? password : storedPassword)) {
+      s_net.loadStoredPassword(storedPassword);
+    if (!s_net.saveCredentials(ssid, password.length() ? password : storedPassword)) {
       s_server.send(500, "text/plain", "Could not save Wi-Fi credentials.");
       return;
     }
-    s_stationSsid = ssid;
-    s_wifiCredentialSource = "stored";
     scheduleRestart();
   }
   s_server.sendHeader("Location", "/setup", true);
@@ -1608,13 +1466,11 @@ void handleWifiPost() {
     return;
   }
 
-  if (!saveStoredWifiCredentials(ssid, password)) {
+  if (!s_net.saveCredentials(ssid, password)) {
     s_server.send(500, "application/json", "{\"error\":\"save failed\"}");
     return;
   }
 
-  s_stationSsid = ssid;
-  s_wifiCredentialSource = "stored";
   scheduleRestart();
   feedRecord(policy::EventKind::Action, "Wi-Fi settings saved, restarting");
   Serial.printf("[REMOTE] saved WiFi SSID=%s, restarting\n", ssid.c_str());
@@ -1626,13 +1482,11 @@ void handleWifiClearPost() {
     sendJsonError(409, kUpdateRunningMessage);
     return;
   }
-  if (!clearStoredWifiCredentials()) {
+  if (!s_net.clearCredentials()) {
     s_server.send(500, "application/json", "{\"error\":\"clear failed\"}");
     return;
   }
 
-  s_stationSsid = "";
-  s_wifiCredentialSource = "none";
   scheduleRestart();
   feedRecord(policy::EventKind::Action, "Wi-Fi forgotten, restarting");
   Serial.println("[REMOTE] cleared stored WiFi credentials, restarting");
@@ -2003,7 +1857,7 @@ RequestAuth checkRequest() {
 
   policy::RequestFacts facts{};
   facts.cls = a.cls;
-  facts.apMode = s_apMode;
+  facts.apMode = s_net.setupApUp();
   facts.proxyOnly = s_auth.proxyOnly;
   facts.viaHttpsProxy = a.viaHttpsProxy;
   facts.loggedIn = a.method != policy::AuthMethod::None;
@@ -2301,7 +2155,7 @@ void handleAuthMe() {
   doc["user"] = s_req.user;
   doc["passwordSet"] = s_auth.passwordSet;
   // softAP() is called without a password unless it has at least 8 characters.
-  doc["apOpen"] = s_apMode && strlen(IHEATER_AP_PASSWORD) < 8;
+  doc["apOpen"] = s_net.setupApUp() && strlen(IHEATER_AP_PASSWORD) < 8;
   String out;
   serializeJson(doc, out);
   sendAuthJson(200, out);
@@ -2340,7 +2194,7 @@ void handleAuthSettingsPost() {
   // Proxy-only must hold under the new MANUAL proxy list alone. The automatic
   // Moonraker entry can vanish and would lock the owner out. The access point
   // ignores proxy-only, so a save made there skips the check.
-  switch (policy::checkProxyOnlySave(proxyOnly, s_apMode, s_req.viaHttpsProxy,
+  switch (policy::checkProxyOnlySave(proxyOnly, s_net.setupApUp(), s_req.viaHttpsProxy,
                                      ipValue(s_server.client().remoteIP()), proxies,
                                      proxyCount)) {
     case policy::ProxyOnlySave::Allowed:
@@ -2479,76 +2333,12 @@ void configureRoutes() {
   s_server.on("/connecttest.txt", HTTP_GET, guarded(handleRoot));
   s_server.on("/redirect", HTTP_GET, guarded(handleRoot));
   s_server.onNotFound([]() {
-    if (s_apMode) {
+    if (s_net.setupApUp()) {
       handleRoot();
     } else {
       s_server.send(404, "application/json", "{\"error\":\"not found\"}");
     }
   });
-}
-
-void startAccessPoint() {
-  uint64_t mac = ESP.getEfuseMac();
-  char ssid[32];
-  snprintf(ssid, sizeof(ssid), "iHeater Remote %04X",
-           static_cast<unsigned>((mac >> 32) & 0xFFFF));
-  s_apSsid = ssid;
-
-  WiFi.mode(WIFI_AP);
-  WiFi.softAPConfig(kApIp, kApGateway, kApSubnet);
-  const char *password = IHEATER_AP_PASSWORD;
-  if (strlen(password) >= 8) {
-    WiFi.softAP(ssid, password);
-  } else {
-    WiFi.softAP(ssid);
-  }
-  applyTxPower("remote-ap");
-  s_apMode = true;
-  s_dnsServer.start(kDnsPort, "*", kApIp);
-
-  Serial.printf("[REMOTE] AP SSID=%s IP=%s\n", ssid,
-                WiFi.softAPIP().toString().c_str());
-  Serial.println("[REMOTE] Captive portal DNS started");
-}
-
-void configureWiFi() {
-  WiFi.persistent(false);
-  WiFi.setSleep(false);
-
-  String wifiSsid;
-  String wifiPassword;
-  String credentialSource;
-  if (loadWifiCredentials(wifiSsid, wifiPassword, credentialSource)) {
-    s_stationSsid = wifiSsid;
-    s_wifiCredentialSource = credentialSource;
-
-    WiFi.mode(WIFI_STA);
-    WiFi.begin(wifiSsid.c_str(), wifiPassword.c_str());
-    applyTxPower("remote-sta");
-    Serial.printf("[REMOTE] Connecting to WiFi SSID=%s source=%s\n",
-                  wifiSsid.c_str(), credentialSource.c_str());
-
-    const uint32_t start = millis();
-    while (WiFi.status() != WL_CONNECTED &&
-           (uint32_t)(millis() - start) < kWifiConnectTimeoutMs) {
-      delay(100);
-    }
-
-    if (WiFi.status() == WL_CONNECTED) {
-      s_apMode = false;
-      Serial.printf("[REMOTE] WiFi connected IP=%s\n",
-                    WiFi.localIP().toString().c_str());
-      return;
-    }
-
-    Serial.println("[REMOTE] WiFi connect timeout, starting AP");
-    WiFi.disconnect(true);
-  } else {
-    s_stationSsid = "";
-    s_wifiCredentialSource = "none";
-  }
-
-  startAccessPoint();
 }
 
 void updateButton() {
@@ -2711,9 +2501,9 @@ void updateEventTracker() {
   s_checkedAtMs = now;
 
   policy::TrackedState st;
-  if (s_apMode)
+  if (s_net.setupApUp())
     s_wifi = policy::WifiState::Ap;
-  else if (WiFi.status() == WL_CONNECTED)
+  else if (s_net.staJoined())
     s_wifi = policy::WifiState::Joined;
   else if (s_wifi == policy::WifiState::Joined || s_wifi == policy::WifiState::Lost)
     s_wifi = policy::WifiState::Lost;
@@ -2779,6 +2569,35 @@ policy::HistSample currentHistSample() {
   return sample;
 }
 
+const char *linkName(ActiveLink link) {
+  switch (link) {
+    case ActiveLink::Ethernet:
+      return "ethernet";
+    case ActiveLink::Wifi:
+      return "wifi";
+    case ActiveLink::SetupAp:
+      return "setup-ap";
+    default:
+      return "none";
+  }
+}
+
+void reportLink(ActiveLink link) {
+  const String ip = s_net.ip();
+  Serial.printf("[NET] link=%s ip=%s\n", linkName(link), ip.c_str());
+  if (link != ActiveLink::None)
+    Serial.printf("[REMOTE] Web UI: http://%s/\n", ip.c_str());
+}
+
+// The link changed kind or address. A usable link restarts Moonraker so it
+// connects now instead of at its next retry. The setup network and a lost link
+// leave it to its own retries.
+void onNetChange(ActiveLink now) {
+  reportLink(now);
+  if ((now == ActiveLink::Wifi || now == ActiveLink::Ethernet) && klipperSource())
+    s_moonraker.configure(s_settings.moon, s_settings.pairToken.c_str());
+}
+
 // After loadRemoteSettings(): decide what the output does at boot.
 void bootDecision() {
   s_resumeLocked = false;
@@ -2788,9 +2607,9 @@ void bootDecision() {
     if (s_outputKind == OutputKind::Uart) {
       // Continue the link-loss count from before a software restart. Sealed
       // straight away so a crash before the first refresh keeps it.
-      // The time already spent in setup() (Wi-Fi connect blocks for seconds)
-      // counts too, so every boot of a crash loop moves the record forward even
-      // if it panics before the first refresh.
+      // The time already spent in setup() counts too, so every boot of a crash
+      // loop moves the record forward even if it panics before the first
+      // refresh.
       uint32_t carriedMs = 0;
       const bool carried =
           policy::carriedLinkLoss(s_linkLoss, softwareReset(), carriedMs);
@@ -2881,8 +2700,9 @@ void setup() {
   // Unconditional: loadDeviceSettings() returns early on first boot, before
   // NVS exists. Only stored; the UART task uses it once a target is set.
   s_uart.setSetupRange(s_range);
-  configureWiFi();
-  // After Wi-Fi: a first-boot pairing token needs esp_random() with RF entropy.
+  s_net.begin(s_txPower);  // starts the network and returns; the link comes up later
+  // After Wi-Fi has started: a first-boot pairing token needs esp_random() with
+  // RF entropy.
   loadRemoteSettings(s_settings);
   bootDecision();
   {
@@ -2905,13 +2725,14 @@ void setup() {
   s_statusSocket.onHandshakeHeader(onStatusSocketHeader);
   s_statusSocket.begin();
   s_statusSocket.onEvent(onStatusSocketEvent);
-  Serial.printf("[REMOTE] Web UI: http://%s/\n",
-                localIpString().c_str());
+  // After the Moonraker setup above: the callback restarts Moonraker, and
+  // setup() already configured it for whatever the link was at boot.
+  s_net.onChange(onNetChange);
+  reportLink(s_net.active());
 }
 
 void loop() {
-  if (s_apMode)
-    s_dnsServer.processNextRequest();
+  s_net.update(millis());  // policy step, setup-network DNS, link-change callback
   s_server.handleClient();
   if (s_headersDirty) {
     s_headersDirty = false;
@@ -2927,7 +2748,6 @@ void loop() {
   updateKlipperRecovery();
   updateLed();
   updateRestart();
-  updateWifiSupervisor();
   // Before s_moonraker.loop(): refresh the carried link-loss time ahead of the
   // call most likely to crash (TLS handshake, heap) while the printer is down.
   updateLinkSafety();
