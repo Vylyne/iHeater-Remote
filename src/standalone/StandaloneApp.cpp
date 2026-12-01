@@ -2718,8 +2718,9 @@ void setup() {
   // NVS exists. Only stored; the UART task uses it once a target is set.
   s_uart.setSetupRange(s_range);
   s_net.begin(s_txPower);  // starts the network and returns; the link comes up later
-  // After Wi-Fi has started: a first-boot pairing token needs esp_random() with
-  // RF entropy.
+  // After NetLink::begin(): a first-boot pairing token needs esp_random() with
+  // real entropy, which is the Wi-Fi radio, or on the Ethernet build (radio off)
+  // the SAR-ADC source that begin() has enabled by now.
   loadRemoteSettings(s_settings);
   bootDecision();
   {

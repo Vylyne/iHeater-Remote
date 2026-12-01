@@ -128,7 +128,9 @@ Replace the upload port with the port for your board.
 ## Waveshare ESP32-S3-ETH
 
 The same firmware also builds for the Waveshare ESP32-S3-ETH (16 MB flash,
-octal PSRAM, onboard WS2812 LED). This env runs as a Wi-Fi Remote.
+octal PSRAM, onboard WS2812 LED). This env uses its W5500 Ethernet first and
+falls back to Wi-Fi only when Ethernet is not working; the two never run at the
+same time.
 
 ```bash
 pio run -e esp32-s3-eth-remote

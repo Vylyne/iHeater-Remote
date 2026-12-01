@@ -6,6 +6,11 @@
 #include <stdio.h>
 #include <string.h>
 
+#if IHEATER_ETH_W5500
+#include <ETH.h>
+#include <bootloader_random.h>
+#endif
+
 #if __has_include("secrets.h")
 #include "secrets.h"
 #endif
@@ -25,6 +30,42 @@ constexpr uint32_t kRssiSampleMs = 5000;
 const char *kPrefsNamespace = "iheater-remote";
 const char *kWifiSsidKey = "ssid";
 const char *kWifiPasswordKey = "pass";
+
+#if IHEATER_ETH_W5500
+// Waveshare ESP32-S3-ETH wiring of the W5500 (SPI2).
+#ifndef IHEATER_ETH_PHY_ADDR
+#define IHEATER_ETH_PHY_ADDR 1
+#endif
+#ifndef IHEATER_ETH_CS_PIN
+#define IHEATER_ETH_CS_PIN 14
+#endif
+#ifndef IHEATER_ETH_IRQ_PIN
+#define IHEATER_ETH_IRQ_PIN 10
+#endif
+#ifndef IHEATER_ETH_RST_PIN
+#define IHEATER_ETH_RST_PIN 9
+#endif
+#ifndef IHEATER_ETH_SCK_PIN
+#define IHEATER_ETH_SCK_PIN 13
+#endif
+#ifndef IHEATER_ETH_MISO_PIN
+#define IHEATER_ETH_MISO_PIN 12
+#endif
+#ifndef IHEATER_ETH_MOSI_PIN
+#define IHEATER_ETH_MOSI_PIN 11
+#endif
+
+const char *kEthModeKey = "eth-mode";
+const char *kEthIpKey = "eth-ip";
+const char *kEthMaskKey = "eth-mask";
+const char *kEthGatewayKey = "eth-gw";
+const char *kEthDnsKey = "eth-dns";
+
+// The policy's addresses are host order (a<<24|b<<16|c<<8|d).
+IPAddress toIpAddress(uint32_t v) {
+  return IPAddress((v >> 24) & 0xFF, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
+}
+#endif
 
 const IPAddress kApIp(192, 168, 4, 1);
 const IPAddress kApGateway(192, 168, 4, 1);
@@ -72,6 +113,55 @@ bool loadCredentials(String &ssid, String &password, String &source) {
 
 }  // namespace
 
+#if IHEATER_ETH_W5500
+bool loadEthSettings(EthSettings &out) {
+  out = EthSettings();
+  Preferences prefs;
+  if (!prefs.begin(kPrefsNamespace, true))
+    return false;
+  const bool has = prefs.isKey(kEthModeKey);
+  const bool wantStatic = has && prefs.getUChar(kEthModeKey, 0) == 1;
+  const uint32_t ip = prefs.getUInt(kEthIpKey, 0);
+  const uint32_t mask = prefs.getUInt(kEthMaskKey, 0);
+  const uint32_t gateway = prefs.getUInt(kEthGatewayKey, 0);
+  const uint32_t dns = prefs.getUInt(kEthDnsKey, 0);
+  prefs.end();
+  if (!wantStatic)
+    return has;
+
+  // The Setup page already checks these; a damaged store gets the same rules.
+  char a[16], m[16], g[16], d[16];
+  policy::formatIpv4(ip, a);
+  policy::formatIpv4(mask, m);
+  g[0] = d[0] = '\0';
+  if (gateway != 0)
+    policy::formatIpv4(gateway, g);
+  if (dns != 0)
+    policy::formatIpv4(dns, d);
+  policy::EthStatic parsed;
+  if (policy::parseEthStatic(a, m, g, d, parsed) != policy::EthConfigError::None) {
+    Serial.println("[NET] Stored static address is not valid, using DHCP");
+    return true;
+  }
+  out.staticIp = true;
+  out.addr = parsed;
+  return true;
+}
+
+bool saveEthSettings(const EthSettings &s) {
+  Preferences prefs;
+  if (!prefs.begin(kPrefsNamespace, false))
+    return false;
+  bool ok = prefs.putUChar(kEthModeKey, s.staticIp ? 1 : 0) > 0;
+  ok = ok && prefs.putUInt(kEthIpKey, s.addr.ip) > 0;
+  ok = ok && prefs.putUInt(kEthMaskKey, s.addr.mask) > 0;
+  ok = ok && prefs.putUInt(kEthGatewayKey, s.addr.gateway) > 0;
+  ok = ok && prefs.putUInt(kEthDnsKey, s.addr.dns) > 0;
+  prefs.end();
+  return ok;
+}
+#endif
+
 int NetLink::defaultTxPower() { return kDefaultTxPower; }
 
 IPAddress NetLink::setupApAddress() { return kApIp; }
@@ -92,7 +182,12 @@ void NetLink::begin(int txPowerQuarterDbm) {
     credentialSource_ = "none";
   }
 
-  applyStep(policy_.start(false, configuredSsid_.length() > 0, millis()));
+#if IHEATER_ETH_W5500
+  ethStart();
+#endif
+  // The step may enable the entropy source (Ethernet build), which the app's
+  // first-boot pairing token relies on, so it runs before begin() returns.
+  applyStep(policy_.start(ethernetBuild(), configuredSsid_.length() > 0, millis()));
   // What begin() started is not a change: the app reports it itself.
   lastActive_ = active();
   lastAddress_ = activeAddress();
@@ -102,12 +197,25 @@ void NetLink::update(uint32_t nowMs) {
   policy::NetInputs in;
   in.hasCredentials = configuredSsid_.length() > 0;
   in.staJoined = staJoined();
+#if IHEATER_ETH_W5500
+  in.ethLink = ethLink();
+  in.ethUp = ethUp();
+#endif
   applyStep(policy_.update(in, nowMs));
+#if IHEATER_ETH_W5500
+  ethTrack();
+#endif
 
   if (mode_ == policy::NetMode::Station && !joinLogged_ && staJoined()) {
     joinLogged_ = true;
     Serial.printf("[REMOTE] WiFi connected IP=%s\n",
                   WiFi.localIP().toString().c_str());
+#if IHEATER_ETH_W5500
+    if (ethPinned_) {  // Ethernet was pinned as the default route; hand it back
+      WiFi.STA.setDefault();
+      ethPinned_ = false;
+    }
+#endif
   }
   if (setupApUp_)
     dns_.processNextRequest();
@@ -122,9 +230,18 @@ void NetLink::update(uint32_t nowMs) {
   }
 }
 
-bool NetLink::staJoined() const { return WiFi.status() == WL_CONNECTED; }
+bool NetLink::staJoined() const {
+  // The Wi-Fi status is cached and is not cleared when the radio is switched off.
+  if (mode_ == policy::NetMode::Ethernet || mode_ == policy::NetMode::WaitEthernet)
+    return false;
+  return WiFi.status() == WL_CONNECTED;
+}
 
 ActiveLink NetLink::active() const {
+  if (mode_ == policy::NetMode::Ethernet)
+    return ActiveLink::Ethernet;
+  if (mode_ == policy::NetMode::WaitEthernet)
+    return ActiveLink::None;
   if (staJoined())
     return ActiveLink::Wifi;
   if (setupApUp_)
@@ -134,6 +251,10 @@ ActiveLink NetLink::active() const {
 
 uint32_t NetLink::activeAddress() const {
   switch (active()) {
+#if IHEATER_ETH_W5500
+    case ActiveLink::Ethernet:
+      return ethAddr_;  // kept through a short drop, so that is not a change
+#endif
     case ActiveLink::Wifi:
       return static_cast<uint32_t>(WiFi.localIP());
     case ActiveLink::SetupAp:
@@ -145,6 +266,10 @@ uint32_t NetLink::activeAddress() const {
 
 String NetLink::ip() const {
   switch (active()) {
+#if IHEATER_ETH_W5500
+    case ActiveLink::Ethernet:
+      return ethIp();
+#endif
     case ActiveLink::Wifi:
       return WiFi.localIP().toString();
     case ActiveLink::SetupAp:
@@ -238,22 +363,39 @@ void NetLink::applyStep(const policy::NetStep &step) {
 
   switch (step.mode) {
     case NetMode::Station:
-      if (!first && prev == NetMode::SetupAp)
+      if (!first && prev == NetMode::SetupAp) {
         wifiStopSetupAp();  // the saved network joined while the AP was up
-      else if (step.join)
+      } else if (step.join) {
+#if IHEATER_ETH_W5500
+        entropyDisable();  // before the radio starts
+#endif
+        joinLogged_ = false;
         wifiStartStation();
+      }
       break;
     case NetMode::SetupAp:
-      if (!first) {
+      if (!first && prev == NetMode::Station) {
         // The saved network did not join in time.
         Serial.println("[REMOTE] WiFi connect timeout, starting AP");
         WiFi.disconnect(true);
       }
+#if IHEATER_ETH_W5500
+      entropyDisable();
+#endif
       startAccessPoint();
       break;
     case NetMode::WaitEthernet:
     case NetMode::Ethernet:
-      break;  // no Ethernet on this build yet
+#if IHEATER_ETH_W5500
+      // Wi-Fi off first, then the entropy source that stands in for the radio.
+      if (!first && (prev == NetMode::Station || prev == NetMode::SetupAp)) {
+        wifiStopAll();
+        if (step.mode == NetMode::Ethernet)
+          ethPreferDefault();
+      }
+      entropyEnable();
+#endif
+      break;
   }
 }
 
@@ -326,6 +468,95 @@ void NetLink::startAccessPoint() {
                 WiFi.softAPIP().toString().c_str());
   Serial.println("[REMOTE] Captive portal DNS started");
 }
+
+#if IHEATER_ETH_W5500
+
+bool NetLink::ethLink() const { return ETH.linkUp() && ETH.connected(); }
+
+bool NetLink::ethUp() const { return ethLink() && ETH.hasIP(); }
+
+String NetLink::ethIp() const { return ETH.localIP().toString(); }
+
+String NetLink::ethMac() const { return ETH.macAddress(); }
+
+// Starts the W5500 and applies the static address, if one is set. Never blocks:
+// the link and the lease arrive later and are polled by update().
+void NetLink::ethStart() {
+  loadEthSettings(ethSettings_);
+  const bool ok = ETH.begin(ETH_PHY_W5500, IHEATER_ETH_PHY_ADDR, IHEATER_ETH_CS_PIN,
+                            IHEATER_ETH_IRQ_PIN, IHEATER_ETH_RST_PIN, SPI2_HOST,
+                            IHEATER_ETH_SCK_PIN, IHEATER_ETH_MISO_PIN, IHEATER_ETH_MOSI_PIN);
+  if (!ok) {
+    // The policy still waits its 5 s and then falls back to Wi-Fi.
+    Serial.println("[NET] Ethernet start failed");
+    return;
+  }
+  // ETH.config() needs the netif that ETH.begin() creates, so it goes after.
+  if (ethSettings_.staticIp) {
+    const policy::EthStatic &a = ethSettings_.addr;
+    const bool set = ETH.config(toIpAddress(a.ip), a.gateway ? toIpAddress(a.gateway) : IPAddress(),
+                                toIpAddress(a.mask), a.dns ? toIpAddress(a.dns) : IPAddress());
+    char text[16];
+    policy::formatIpv4(a.ip, text);
+    Serial.printf("[NET] Ethernet static address %s %s\n", text, set ? "set" : "not set");
+  }
+}
+
+// Log lines for the cable and the address, and the address the callback sees.
+void NetLink::ethTrack() {
+  const bool link = ethLink();
+  if (link != ethLinkSeen_) {
+    ethLinkSeen_ = link;
+    Serial.println(link ? "[NET] Ethernet link up" : "[NET] Ethernet link down");
+  }
+  const uint32_t address = ethUp() ? static_cast<uint32_t>(ETH.localIP()) : 0;
+  if (address != 0 && address != ethAddr_) {
+    ethAddr_ = address;
+    Serial.printf("[NET] Ethernet IP=%s\n", ETH.localIP().toString().c_str());
+  }
+}
+
+// Leaves no Wi-Fi running: the station, the setup network and its captive DNS.
+void NetLink::wifiStopAll() {
+  if (setupApUp_) {
+    dns_.stop();
+    WiFi.softAPdisconnect(true);
+    setupApUp_ = false;
+  }
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+  Serial.println("[NET] WiFi off, Ethernet is the link");
+}
+
+// The station may have been the default route; make sure Ethernet is now. The
+// framework normally re-picks the highest-priority interface that is up when
+// the Wi-Fi interface goes away; pin Ethernet only if that did not happen.
+void NetLink::ethPreferDefault() {
+  if (ETH.isDefault())
+    return;
+  if (ETH.setDefault()) {
+    ethPinned_ = true;
+    Serial.println("[NET] Ethernet set as the default route");
+  }
+}
+
+// The SAR-ADC entropy source stands in for the radio while it is off, and must
+// be off before the radio starts. The flag keeps the calls from doubling.
+void NetLink::entropyEnable() {
+  if (entropyOn_)
+    return;
+  bootloader_random_enable();
+  entropyOn_ = true;
+}
+
+void NetLink::entropyDisable() {
+  if (!entropyOn_)
+    return;
+  bootloader_random_disable();
+  entropyOn_ = false;
+}
+
+#endif
 
 }  // namespace standalone
 }  // namespace iheaterlink

@@ -5,12 +5,28 @@
 #include <IPAddress.h>
 #include <stdint.h>
 
+#include <NetConfig.h>
 #include <NetPolicy.h>
 
 namespace iheaterlink {
 namespace standalone {
 
 enum class ActiveLink : uint8_t { None, Ethernet, Wifi, SetupAp };
+
+#if IHEATER_ETH_W5500
+// Ethernet addressing, stored in NVS beside the Wi-Fi settings. DHCP unless
+// staticIp; gateway and dns of 0 mean none.
+struct EthSettings {
+  bool staticIp = false;
+  policy::EthStatic addr;
+};
+
+// Missing keys mean DHCP. A stored static set that fails the policy checks is
+// also read as DHCP. Returns false only when the NVS namespace has no
+// Ethernet settings to read; `out` is DHCP then.
+bool loadEthSettings(EthSettings &out);
+bool saveEthSettings(const EthSettings &s);
+#endif
 
 // The Remote's network: it owns every Wi-Fi call. policy::NetPolicy decides
 // which link is wanted and when to join; this class carries it out.
@@ -35,6 +51,25 @@ class NetLink {
   ActiveLink active() const;
   bool setupApUp() const { return setupApUp_; }
   bool staJoined() const;
+  // True on the board with a W5500 (the S3); false on the C3.
+  bool ethernetBuild() const {
+#if IHEATER_ETH_W5500
+    return true;
+#else
+    return false;
+#endif
+  }
+  // Ethernet mode, address gone, still inside the policy's 30 s hold.
+  bool ethernetHolding() const { return policy_.ethernetHolding(); }
+  // Ethernet has had an address since power-up.
+  bool ethernetEverUp() const { return policy_.ethernetEverUp(); }
+#if IHEATER_ETH_W5500
+  bool ethLink() const;  // cable link up
+  bool ethUp() const;    // link up and an address (DHCP lease, or static)
+  String ethIp() const;  // "0.0.0.0" without an address
+  String ethMac() const;
+  const EthSettings &ethSettings() const { return ethSettings_; }
+#endif
   String ip() const;    // the active link's address; "0.0.0.0" for None
   String ssid() const;  // station SSID on Wifi, setup SSID on SetupAp, else ""
   const String &setupSsid() const { return setupSsid_; }
@@ -47,14 +82,22 @@ class NetLink {
   int txPower() const { return txPower_; }
 
  private:
-  // Wi-Fi start and stop, one pair per policy transition. Ethernet joins them
-  // in applyStep() later.
+  // Carries out a policy step: Wi-Fi and Ethernet start and stop here, so
+  // each mode leaves exactly one link running.
   void applyStep(const policy::NetStep &step);
   void wifiStartStation();
   void wifiReconnect();
   void wifiRetryFromSetupAp();
   void wifiStopSetupAp();
   void startAccessPoint();
+#if IHEATER_ETH_W5500
+  void ethStart();
+  void ethTrack();
+  void wifiStopAll();
+  void ethPreferDefault();
+  void entropyEnable();
+  void entropyDisable();
+#endif
   void applyTxPower(const char *context);
   uint32_t activeAddress() const;
 
@@ -73,6 +116,13 @@ class NetLink {
   ChangeCallback callback_ = nullptr;
   ActiveLink lastActive_ = ActiveLink::None;
   uint32_t lastAddress_ = 0;
+#if IHEATER_ETH_W5500
+  EthSettings ethSettings_;
+  bool entropyOn_ = false;    // the SAR-ADC entropy source is enabled
+  bool ethPinned_ = false;    // ETH.setDefault() was needed and is still in force
+  bool ethLinkSeen_ = false;  // for the link up/down log lines
+  uint32_t ethAddr_ = 0;      // last address Ethernet had (network order)
+#endif
 };
 
 }  // namespace standalone
