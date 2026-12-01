@@ -9,8 +9,8 @@ permissions:
   contents: write
 
 jobs:
-  build-release:
-    name: Build and publish firmware (${{ matrix.board }})
+  build:
+    name: Build firmware (${{ matrix.board }})
     runs-on: ubuntu-latest
 
     strategy:
@@ -105,6 +105,47 @@ jobs:
 
           (cd "$dist_dir/package" && zip -9 "../${base}-flash-bundle.zip" ./*)
 
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.board }}
+          path: |
+            dist/*.bin
+            dist/*.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+
+    env:
+      PRODUCT_NAME: iHeater-Remote
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Write release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          tag="${GITHUB_REF_NAME}"
+          dist_dir="dist"
+          c3="${PRODUCT_NAME}-${tag}-esp32c3-super-mini"
+          s3="${PRODUCT_NAME}-${tag}-esp32-s3-eth"
+
           previous_tag="$(git describe --tags --abbrev=0 "${tag}^{}^" 2>/dev/null || true)"
           if [ -n "$previous_tag" ]; then
             changes="$(git log --pretty=format:'- %s (%h)' "${previous_tag}..${tag}^{}")"
@@ -122,31 +163,39 @@ jobs:
 
           ## Install
 
-          ### First Install Or Full Serial Flash
+          Pick the files for your board. Firmware for the other board is refused by the web update, and must not be flashed over serial.
 
-          Flash \`${base}-factory.bin\` at offset \`0x0\`. This merged image contains the bootloader, partition table, boot_app0, and firmware.
+          ### ESP32-C3 Super Mini
 
-          Example with esptool:
+          - First install or full serial flash: flash \`${c3}-factory.bin\` at offset \`0x0\`. This merged image contains the bootloader, partition table, boot_app0, and firmware.
 
           \`\`\`bash
-          esptool.py --chip ${{ matrix.chip }} --port /dev/tty.usbmodemXXXX write_flash 0x0 ${base}-factory.bin
+          esptool.py --chip esp32c3 --port /dev/tty.usbmodemXXXX write_flash 0x0 ${c3}-factory.bin
           \`\`\`
 
-          ### Web OTA Update
+          - Web OTA update: open the web UI and upload \`${c3}-firmware.bin\` in the firmware update section. Do not upload the factory image for OTA.
+          - Manual multi-part flash: use \`${c3}-flash-bundle.zip\` for the individual binary parts and offset manifest.
 
-          If iHeater Remote is already running, open its web UI and upload \`${base}-firmware.bin\` in the firmware update section. Do not upload the factory image for OTA.
+          ### Waveshare ESP32-S3-ETH
 
-          The device turns heating off before writing the update and reboots when the update is complete.
+          - First install or full serial flash: flash \`${s3}-factory.bin\` at offset \`0x0\`. This merged image contains the bootloader, partition table, boot_app0, and firmware.
 
-          ### Manual Multi-Part Flash
+          \`\`\`bash
+          esptool.py --chip esp32s3 --port /dev/tty.usbmodemXXXX write_flash 0x0 ${s3}-factory.bin
+          \`\`\`
 
-          Use \`${base}-flash-bundle.zip\` if you want the individual binary parts and offset manifest instead of the merged factory image.
+          - Web OTA update: open the web UI and upload \`${s3}-firmware.bin\` in the firmware update section. Do not upload the factory image for OTA.
+          - Manual multi-part flash: use \`${s3}-flash-bundle.zip\` for the individual binary parts and offset manifest.
+
+          The device turns heating off before writing an update and reboots when the update is complete.
 
           ## Assets
 
-          - \`${base}-firmware.bin\`: app firmware image for web OTA, or manual flashing at offset \`0x10000\`.
-          - \`${base}-factory.bin\`: merged ${{ matrix.chipName }} image for full serial flashing at offset \`0x0\`.
-          - \`${base}-flash-bundle.zip\`: individual flash parts plus \`manifest.json\` offsets.
+          For each board (\`esp32c3-super-mini\`, \`esp32-s3-eth\`):
+
+          - \`*-firmware.bin\`: app firmware image for web OTA, or manual flashing at offset \`0x10000\`.
+          - \`*-factory.bin\`: merged image for full serial flashing at offset \`0x0\` (ESP32-C3 or ESP32-S3 to match the board).
+          - \`*-flash-bundle.zip\`: individual flash parts plus \`manifest.json\` offsets.
 
           ## After Flashing
 
@@ -163,9 +212,5 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" dist/*.bin dist/*.zip --clobber
           else
-            # The two board jobs run in parallel; if the other created the
-            # release first, upload to it instead.
-            gh release create "$tag" dist/*.bin dist/*.zip \
-              --title "iHeater Remote ${tag}" \
-              --notes-file dist/release-notes.md               || gh release upload "$tag" dist/*.bin dist/*.zip --clobber
+            gh release create "$tag" dist/*.bin dist/*.zip               --title "iHeater Remote ${tag}"               --notes-file dist/release-notes.md
           fi
