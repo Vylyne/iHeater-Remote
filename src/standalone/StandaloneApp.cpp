@@ -389,7 +389,21 @@ uint32_t timerRemainingSeconds() {
   return ((uint32_t)remainingMs + 999u) / 1000u;
 }
 
-const char *wifiModeString() { return s_net.setupApUp() ? "ap" : "sta"; }
+const char *wifiModeString() {
+  if (s_net.active() == ActiveLink::Ethernet)
+    return "eth";
+  return s_net.setupApUp() ? "ap" : "sta";
+}
+
+// The status JSON's `network`: the link the Remote is using now.
+const char *networkString() {
+  switch (s_net.active()) {
+    case ActiveLink::Ethernet: return "ethernet";
+    case ActiveLink::Wifi: return "wifi";
+    case ActiveLink::SetupAp: return "ap";
+    default: return "none";
+  }
+}
 
 // Target range and transmit power.
 void loadDeviceSettings() {
@@ -633,10 +647,102 @@ f.set('userHeader',$('secUserH').value);f.set('allowedUsers',$('secUsers').value
 const b=$('secGo');b.disabled=true;say('Saving...');
 fetch('/api/auth/settings',{method:'POST',credentials:'same-origin',body:f}).then(r=>r.json().catch(()=>({error:'Unexpected reply ('+r.status+').'})).then(j=>say(j.error?j.error:'Security settings saved.')),()=>say("Couldn't reach the Remote.")).then(()=>{b.disabled=false})}})()</script>)HTML";
 
+#if IHEATER_ETH_W5500
+// A stored 0 gateway or DNS server is shown as a blank field.
+String ethField(uint32_t ip) {
+  if (ip == 0)
+    return String();
+  char text[16];
+  policy::formatIpv4(ip, text);
+  return String(text);
+}
+
+// The Ethernet card of the Setup page (Ethernet builds only). Every value that
+// goes in is escaped; the state line comes from policy::ethCardState.
+String ethernetCard() {
+  const EthSettings &set = s_net.ethSettings();
+  const policy::EthCardState state = policy::ethCardState(
+      s_net.ethLink(), s_net.ethUp(), set.staticIp, s_net.ethStaticApplied());
+  String line;
+  if (state == policy::EthCardState::ConnectedDhcp || state == policy::EthCardState::ConnectedStatic ||
+      state == policy::EthCardState::ConnectedStaticNotApplied)
+    line = String("Connected, ") + htmlEscape(s_net.ethIp().c_str()) + " ";
+  line += policy::ethCardStateSuffix(state);
+  String card = String("<section class=card><h2>Ethernet</h2><p class=note>") + line + "</p>";
+  if (s_net.ethStoredInvalid())
+    card += "<p class=note style='color:#ffb347'>The saved static address was not valid, so DHCP is in use.</p>";
+  card += "<label>Address<select name=ethMode id=ethMode onchange=showEth()><option value=dhcp";
+  card += set.staticIp ? "" : " selected";
+  card += ">DHCP</option><option value=static";
+  card += set.staticIp ? " selected" : "";
+  card += ">Static</option></select></label><div id=ethStatic>";
+  const struct { const char *label, *name; uint32_t value; } fields[] = {
+      {"IP address", "ethIp", set.addr.ip},
+      {"Subnet mask", "ethMask", set.addr.mask},
+      {"Gateway (optional)", "ethGateway", set.addr.gateway},
+      {"DNS server (optional)", "ethDns", set.addr.dns},
+  };
+  for (const auto &f : fields) {
+    card += String("<label>") + f.label + "<input name=" + f.name + " value=\"" +
+            htmlEscape(ethField(f.value).c_str()) + "\" maxlength=15 autocomplete=off></label>";
+  }
+  card += "</div><p class=note>Gateway and DNS server are optional. With no DNS server, the Klipper host must be an IP address, and TLS can't be used with an IP address: use ws:// on port 7125 with the API key. Changing these settings restarts the Remote.</p></section>";
+  return card;
+}
+
+// Reads and checks the Ethernet fields of a Setup POST. With DHCP selected the
+// address fields are ignored; a POST without ethMode leaves the settings alone.
+bool parseEthForm(EthSettings &next, String &error) {
+  next = s_net.ethSettings();
+  if (!s_server.hasArg("ethMode"))
+    return true;
+  const String mode = s_server.arg("ethMode");
+  if (mode == "dhcp") {
+    next = EthSettings();
+    return true;
+  }
+  if (mode != "static") {
+    error = "Unknown Ethernet mode.";
+    return false;
+  }
+  String ip = s_server.arg("ethIp"), mask = s_server.arg("ethMask"),
+         gateway = s_server.arg("ethGateway"), dns = s_server.arg("ethDns");
+  ip.trim();
+  mask.trim();
+  gateway.trim();
+  dns.trim();
+  policy::EthStatic parsed;
+  const policy::EthConfigError e = policy::parseEthStatic(ip.c_str(), mask.c_str(),
+                                                          gateway.c_str(), dns.c_str(), parsed);
+  if (e != policy::EthConfigError::None) {
+    error = policy::ethConfigErrorMessage(e);
+    return false;
+  }
+  next.staticIp = true;
+  next.addr = parsed;
+  return true;
+}
+
+bool sameEthSettings(const EthSettings &a, const EthSettings &b) {
+  if (a.staticIp != b.staticIp)
+    return false;
+  return !a.staticIp || (a.addr.ip == b.addr.ip && a.addr.mask == b.addr.mask &&
+                         a.addr.gateway == b.addr.gateway && a.addr.dns == b.addr.dns);
+}
+#endif
+
 void handleSetupPage() {
   if (captiveRedirectIfNeeded())
     return;
   String page = R"HTML(<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><meta name=referrer content=same-origin><title>iHeater setup</title><style>:root{color-scheme:dark;--bg:#090d14;--p:#101722;--l:#29384b;--t:#eaf1fa;--m:#91a2b8;--a:#5ba9ff;font-family:system-ui,sans-serif}body{margin:0;background:var(--bg);color:var(--t)}main{max-width:620px;margin:auto;padding:24px 15px}.card{background:var(--p);border:1px solid var(--l);border-radius:12px;padding:16px;margin:14px 0}h1{font-size:23px}h2{font-size:15px;font-weight:650;margin:0 0 4px}label{display:grid;gap:6px;margin:12px 0;color:var(--m);font-size:13px}input,select,button{min-height:43px;border-radius:8px;border:1px solid #38506b;background:#0c131d;color:var(--t);font:inherit;padding:0 10px}button{background:#1d5d99;border-color:#69b4ff;font-weight:700;width:100%;margin-top:8px}.check{display:flex;align-items:center;gap:10px}.check input{min-height:0;width:18px;height:18px;margin:0;padding:0}.note{font-size:13px;line-height:1.45;color:var(--m)}a{color:var(--a)}</style><main><p><a href="/">← Dashboard</a></p><h1>Wi-Fi &amp; printer setup</h1><p class=note>Blank password and API key fields keep their stored values.</p><form method=post action="/api/setup"><section class=card><h2>Wi-Fi</h2><label>Network name<input name=ssid value="__SSID__" maxlength=32></label><label>Password <input name=password type=password placeholder="(unchanged)" maxlength=64></label><label>Transmit power<select name=txPower><option value=34 __TXP_34__>8.5 dBm__DEF_34__</option><option value=44 __TXP_44__>11 dBm__DEF_44__</option><option value=52 __TXP_52__>13 dBm__DEF_52__</option><option value=60 __TXP_60__>15 dBm__DEF_60__</option><option value=68 __TXP_68__>17 dBm__DEF_68__</option><option value=78 __TXP_78__>19.5 dBm__DEF_78__</option></select></label><p class=note>Higher power can help a weak signal;__C3NOTE__ Changing it restarts the device.</p><p class=note>Signal: __RSSI__</p></section><section class=card><h2>Control source</h2><label>Bind this heater to<select name=type id=source onchange=showSource()><option value=manual __MANUAL__>Manual controls only</option><option value=moonraker __MOON__>Klipper (Moonraker)</option></select></label><div id=moon><label>Host / IP<input name=host value="__MOON_HOST__" maxlength=63></label><label>Port<input name=port id=port type=number value="__MOON_PORT__" min=1 max=65535></label><label class=check><input name=tls id=tls type=checkbox value=1 __MOON_TLS__>Use TLS (wss://, e.g. through Mainsail on 443)</label><label>API key <input name=apiKey type=password placeholder="(unchanged)" maxlength=64></label></div></section><section class=card><h2>Pairing</h2><label>Pairing token<input name=pairToken value="__PAIR_TOKEN__" maxlength=16 autocomplete=off autocapitalize=characters spellcheck=false></label><label class=check><input name=regenToken type=checkbox value=1>Generate a new token on save</label><p class=note>Put this in your [heater_iheater_remote] section as remote_token: __PAIR_TOKEN__. After a wipe, type your old token here to keep your printer.cfg unchanged.</p></section><section class=card><h2>Output</h2><label>iHeater output<select name=output><option value=pulse __OUT_PULSE__>Pulse on __PULSE_PIN__</option><option value=uart __OUT_UART__>UART on __UART_PINS__</option></select></label><p class=note>Switching restarts the Remote. The iHeater must run the matching build (pulse or UART).</p></section><section class=card><h2>iHeater target range</h2>__RANGE_NOTES__<label>Min target (C)<input name=minTargetC type=number value="__MIN_TARGET__" min=11 max=90></label><label>Max target (C)<input name=maxTargetC type=number value="__MAX_TARGET__" min=11 max=90></label></section><button>Save local setup</button></form></main><script>function showSource(){document.getElementById('moon').style.display=document.getElementById('source').value==='moonraker'?'block':'none'}showSource();document.getElementById('tls').onchange=e=>{let p=document.getElementById('port');if(e.target.checked&&p.value==='7125')p.value='443';else if(!e.target.checked&&p.value==='443')p.value='7125'}</script></html>)HTML";
+  String title = "Wi-Fi &amp; printer setup";
+#if IHEATER_ETH_W5500
+  title = "Network &amp; printer setup";
+  page.replace("<h1>Wi-Fi &amp; printer setup</h1>", String("<h1>") + title + "</h1>");
+  page.replace("<section class=card><h2>Wi-Fi</h2>",
+               ethernetCard() + "<section class=card><h2>Wi-Fi</h2><p class=note>Wi-Fi is used only when Ethernet has no link.</p>");
+  page.replace("showSource();document", "function showEth(){document.getElementById('ethStatic').style.display=document.getElementById('ethMode').value==='static'?'block':'none'}showEth();showSource();document");
+#endif
   page.replace("</form></main>",
                String("</form>") + kSecurityCard + String("<p class=note><a href='/fw'>Firmware update</a> · iHeater Remote v") + VERSION_STR + "</p></main>");
   for (const int txp : {34, 44, 52, 60, 68, 78}) {
@@ -711,8 +817,8 @@ void handleSetupPage() {
   page.replace("__HDR_GRPH__", htmlEscape(s_auth.groupsHeader.c_str()));
   page.replace("__HDR_GROUPS__", htmlEscape(s_auth.allowedGroups.c_str()));
   if (s_setupNotice.length()) {
-    page.replace("<h1>Wi-Fi &amp; printer setup</h1>",
-                 "<h1>Wi-Fi &amp; printer setup</h1><p class=note style='color:#ffb347'>" +
+    page.replace(String("<h1>") + title + "</h1>",
+                 String("<h1>") + title + "</h1><p class=note style='color:#ffb347'>" +
                      s_setupNotice + "</p>");
     s_setupNotice = "";
   }
@@ -970,6 +1076,14 @@ policy::DisplayInput displayInput() {
   static char token[policy::kPairTokenLen + 2];
   policy::DisplayInput in;
   ip = s_net.ip();
+#if IHEATER_ETH_W5500
+  const ActiveLink link = s_net.active();
+  // The Ethernet icon needs a working link; during the hold it is the "down" one.
+  in.ethernet = link == ActiveLink::Ethernet && s_net.ethUp();
+  in.ethNoLink = !s_net.ethUp() && link != ActiveLink::Wifi && link != ActiveLink::SetupAp;
+  if (in.ethNoLink)
+    ip = "";  // no address to show with no link
+#endif
   in.apMode = s_net.setupApUp();
   in.apSsid = s_net.setupSsid().c_str();
   in.apPassword = IHEATER_AP_PASSWORD;
@@ -1038,11 +1152,22 @@ String statusJson() {
   doc["maxTargetC"] = s_range.maxC;
   doc["targetSource"] = s_targetSource;
   doc["rmtEnabled"] = s_output->isEnabled();
+  const bool onEthernet = s_net.active() == ActiveLink::Ethernet;
   doc["wifiMode"] = wifiModeString();
+  doc["network"] = networkString();
   doc["ip"] = s_net.ip();
-  doc["ssid"] = s_net.ssid();
+  doc["ssid"] = onEthernet ? String() : s_net.ssid();
   doc["wifiTxPower"] = s_txPower;
-  doc["wifiRssi"] = s_net.rssi();
+  doc["wifiRssi"] = onEthernet ? 0 : s_net.rssi();
+#if IHEATER_ETH_W5500
+  doc["ethernetBuild"] = true;
+  JsonObject eth = doc.createNestedObject("eth");
+  eth["link"] = s_net.ethLink();
+  eth["ip"] = s_net.ethUp() ? s_net.ethIp() : String();
+  eth["mode"] = s_net.ethSettings().staticIp ? "static" : "dhcp";
+  eth["staticApplied"] = s_net.ethStaticApplied();
+  eth["mac"] = s_net.ethMac();
+#endif
   doc["configuredWifiSsid"] = s_net.configuredSsid();
   doc["wifiCredentialSource"] = s_net.credentialSource();
   doc["restartPending"] = s_restartAtMs != 0;
@@ -1420,11 +1545,33 @@ void handleSetupPost() {
     return;
   }
   String error;
+#if IHEATER_ETH_W5500
+  // Checked before anything is saved, so a bad address saves nothing.
+  EthSettings ethNext;
+  if (!parseEthForm(ethNext, error)) {
+    s_server.send(400, "text/plain", error);
+    return;
+  }
+#endif
   if (!applySetupForm(error)) {
     s_server.send(400, "text/plain", error);
     return;
   }
   feedRecord(policy::EventKind::Action, "Setup saved");
+#if IHEATER_ETH_W5500
+  {
+    // Compared with what is in force: a restart is needed only if that differs.
+    const bool ethChanged = !sameEthSettings(ethNext, s_net.ethSettings());
+    if (ethChanged || (s_server.hasArg("ethMode") && s_net.ethStoredInvalid())) {
+      if (!saveEthSettings(ethNext)) {
+        s_server.send(500, "text/plain", "Could not save Ethernet settings.");
+        return;
+      }
+      if (ethChanged)
+        scheduleRestart();
+    }
+  }
+#endif
 
   String ssid = s_server.arg("ssid");
   const String password = s_server.arg("password");
@@ -2516,6 +2663,16 @@ void updateEventTracker() {
   s_checkedAtMs = now;
 
   policy::TrackedState st;
+#if IHEATER_ETH_W5500
+  st.ethBuild = true;
+  st.ethUp = s_net.ethUp();
+  if (st.ethUp)
+    strncpy(st.ethIp, s_net.ethIp().c_str(), sizeof(st.ethIp) - 1);
+  const ActiveLink link = s_net.active();
+  if (s_net.ethernetEverUp() && (link == ActiveLink::Ethernet || link == ActiveLink::None))
+    s_wifi = policy::WifiState::Off;  // Wi-Fi is stopped while Ethernet is the link
+  else
+#endif
   if (s_net.setupApUp())
     s_wifi = policy::WifiState::Ap;
   else if (s_net.staJoined())

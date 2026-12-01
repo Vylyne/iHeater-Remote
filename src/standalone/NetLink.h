@@ -22,9 +22,12 @@ struct EthSettings {
 };
 
 // Missing keys mean DHCP. A stored static set that fails the policy checks is
-// also read as DHCP. Returns false only when the NVS namespace has no
-// Ethernet settings to read; `out` is DHCP then.
-bool loadEthSettings(EthSettings &out);
+// also read as DHCP, and sets `*storedInvalid` when given. Returns false only
+// when the NVS namespace has no Ethernet settings to read; `out` is DHCP then.
+// Silent: the caller logs.
+bool loadEthSettings(EthSettings &out, bool *storedInvalid = nullptr);
+// Writes the mode last, so a write cut short never leaves "static" with a
+// half-written address.
 bool saveEthSettings(const EthSettings &s);
 #endif
 
@@ -68,7 +71,13 @@ class NetLink {
   bool ethUp() const;    // link up and an address (DHCP lease, or static)
   String ethIp() const;  // "0.0.0.0" without an address
   String ethMac() const;
+  // The settings read at boot: what is in force until the next restart.
   const EthSettings &ethSettings() const { return ethSettings_; }
+  // The stored static set failed the checks at boot, so DHCP is in use.
+  bool ethStoredInvalid() const { return ethStoredInvalid_; }
+  // The static address reached the network stack at boot. False for DHCP, and
+  // when ETH.begin or ETH.config failed with static wanted.
+  bool ethStaticApplied() const { return ethStaticApplied_; }
 #endif
   String ip() const;    // the active link's address; "0.0.0.0" for None
   String ssid() const;  // station SSID on Wifi, setup SSID on SetupAp, else ""
@@ -120,6 +129,8 @@ class NetLink {
   EthSettings ethSettings_;
   bool entropyOn_ = false;    // the SAR-ADC entropy source is enabled
   bool ethPinned_ = false;    // ETH.setDefault() was needed and is still in force
+  bool ethStoredInvalid_ = false;
+  bool ethStaticApplied_ = false;
   bool ethLinkSeen_ = false;  // for the link up/down log lines
   uint32_t ethAddr_ = 0;      // last address Ethernet had (network order)
 #endif

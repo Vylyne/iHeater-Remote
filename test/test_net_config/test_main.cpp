@@ -110,6 +110,24 @@ void test_error_messages() {
                            ethConfigErrorMessage(EthConfigError::Dns));
 }
 
+void test_eth_card_state() {
+  TEST_ASSERT_EQUAL(EthCardState::NoCable, ethCardState(false, false, false, false));
+  TEST_ASSERT_EQUAL(EthCardState::NoCable, ethCardState(false, true, true, true));
+  TEST_ASSERT_EQUAL(EthCardState::WaitingForAddress, ethCardState(true, false, true, true));
+  TEST_ASSERT_EQUAL(EthCardState::ConnectedDhcp, ethCardState(true, true, false, false));
+  TEST_ASSERT_EQUAL(EthCardState::ConnectedStatic, ethCardState(true, true, true, true));
+  TEST_ASSERT_EQUAL(EthCardState::ConnectedStaticNotApplied, ethCardState(true, true, true, false));
+}
+
+void test_eth_card_suffix() {
+  TEST_ASSERT_EQUAL_STRING("No cable", ethCardStateSuffix(EthCardState::NoCable));
+  TEST_ASSERT_EQUAL_STRING("Waiting for an address",
+                           ethCardStateSuffix(EthCardState::WaitingForAddress));
+  TEST_ASSERT_EQUAL_STRING("(DHCP)", ethCardStateSuffix(EthCardState::ConnectedDhcp));
+  TEST_ASSERT_EQUAL_STRING("(static)", ethCardStateSuffix(EthCardState::ConnectedStatic));
+  TEST_ASSERT_NOT_NULL(strstr(ethCardStateSuffix(EthCardState::ConnectedStaticNotApplied), "DHCP"));
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_parse_ipv4_accepts);
@@ -122,5 +140,7 @@ int main(int, char **) {
   RUN_TEST(test_static_gateway_outside_subnet);
   RUN_TEST(test_static_bad_dns);
   RUN_TEST(test_error_messages);
+  RUN_TEST(test_eth_card_state);
+  RUN_TEST(test_eth_card_suffix);
   return UNITY_END();
 }

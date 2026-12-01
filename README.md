@@ -163,6 +163,39 @@ Power advice:
 - Never feed the iHeater's own 5 V and the Remote's 5 V into the same 5 V
   line at once.
 
+### Ethernet settings
+
+On the S3 build the Setup page is titled "Network & printer setup" and has an
+Ethernet card above the Wi-Fi card. It shows the state ("Connected, 10.0.0.5
+(DHCP)", "Connected, 10.0.0.5 (static)", "No cable" or "Waiting for an
+address") and lets you choose DHCP or a static address (IP address, subnet
+mask, and an optional gateway and DNS server). The address fields are only
+used with Static, and the Remote refuses a bad address with a message instead
+of saving anything. Changing the Ethernet settings restarts the Remote.
+
+If a saved static address can't be applied at boot, the card says the Remote
+is on DHCP instead.
+
+With no DNS server, the Klipper host must be an IP address, and TLS can't be
+used with an IP address: use `ws://` on port 7125 with the API key.
+
+Which link is used:
+
+- Ethernet is used whenever it has a link and an address. At power-up the
+  Remote waits up to 5 s for a cable, and up to 20 s for an address once
+  there is one.
+- After that, with no Ethernet it joins the saved Wi-Fi network, or opens the
+  setup network (and its QR code) if there isn't one. The setup network opens
+  only at boot: a cable pulled while running never opens it.
+- A cable pulled while running keeps the Ethernet address for 30 s, then the
+  Remote moves to the saved Wi-Fi network. Ethernet comes back 5 s after the
+  cable is plugged in, and Wi-Fi is switched off again.
+- The Setup page's Wi-Fi settings apply only when Ethernet has no link.
+
+The status JSON reports the link as `network` (`ethernet`, `wifi`, `ap` or
+`none`) and, on the S3, an `eth` block with the link, address, mode and MAC.
+On Ethernet `wifiMode` is `eth`, `ssid` is empty and `wifiRssi` is 0.
+
 ## Releases
 
 Pushing a `v*` tag builds the public AP-fallback firmware and publishes a
@@ -395,7 +428,7 @@ Hold BOOT for 10 seconds while the Remote is running. Heat still goes off at
 - the password and all sessions;
 - header login and proxy-only mode.
 
-It keeps Wi-Fi, the Klipper pairing, the trusted proxies and the automatic
+It keeps the Wi-Fi and Ethernet settings, the Klipper pairing, the trusted proxies and the automatic
 Moonraker entry. The LED stays on for 3 seconds to confirm. No restart is
 needed, and releasing the button afterwards does nothing more.
 
@@ -512,6 +545,8 @@ open. It is off by default.
   because it disappears when the source switches to Manual, when Moonraker is
   down at boot or when the host can't be resolved, and that would lock you
   out. The Remote refuses the save otherwise.
+- Proxy-only applies the same on Ethernet and on Wi-Fi, including the Wi-Fi
+  fallback of an Ethernet build; holding BOOT for 10 s turns it off.
 - The Remote's own access point ignores this setting, as if it were off. It
   opens only when the Remote can't join Wi-Fi at start-up, so it isn't a
   dependable way back in while Wi-Fi works. If a proxy breaks, hold BOOT for

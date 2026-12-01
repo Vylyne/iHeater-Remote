@@ -114,8 +114,10 @@ bool loadCredentials(String &ssid, String &password, String &source) {
 }  // namespace
 
 #if IHEATER_ETH_W5500
-bool loadEthSettings(EthSettings &out) {
+bool loadEthSettings(EthSettings &out, bool *storedInvalid) {
   out = EthSettings();
+  if (storedInvalid)
+    *storedInvalid = false;
   Preferences prefs;
   if (!prefs.begin(kPrefsNamespace, true))
     return false;
@@ -140,7 +142,8 @@ bool loadEthSettings(EthSettings &out) {
     policy::formatIpv4(dns, d);
   policy::EthStatic parsed;
   if (policy::parseEthStatic(a, m, g, d, parsed) != policy::EthConfigError::None) {
-    Serial.println("[NET] Stored static address is not valid, using DHCP");
+    if (storedInvalid)
+      *storedInvalid = true;
     return true;
   }
   out.staticIp = true;
@@ -152,11 +155,11 @@ bool saveEthSettings(const EthSettings &s) {
   Preferences prefs;
   if (!prefs.begin(kPrefsNamespace, false))
     return false;
-  bool ok = prefs.putUChar(kEthModeKey, s.staticIp ? 1 : 0) > 0;
-  ok = ok && prefs.putUInt(kEthIpKey, s.addr.ip) > 0;
+  bool ok = prefs.putUInt(kEthIpKey, s.addr.ip) > 0;
   ok = ok && prefs.putUInt(kEthMaskKey, s.addr.mask) > 0;
   ok = ok && prefs.putUInt(kEthGatewayKey, s.addr.gateway) > 0;
   ok = ok && prefs.putUInt(kEthDnsKey, s.addr.dns) > 0;
+  ok = ok && prefs.putUChar(kEthModeKey, s.staticIp ? 1 : 0) > 0;
   prefs.end();
   return ok;
 }
@@ -482,7 +485,10 @@ String NetLink::ethMac() const { return ETH.macAddress(); }
 // Starts the W5500 and applies the static address, if one is set. Never blocks:
 // the link and the lease arrive later and are polled by update().
 void NetLink::ethStart() {
-  loadEthSettings(ethSettings_);
+  loadEthSettings(ethSettings_, &ethStoredInvalid_);
+  if (ethStoredInvalid_)
+    Serial.println("[NET] Stored static address is not valid, using DHCP");
+  ethStaticApplied_ = false;
   const bool ok = ETH.begin(ETH_PHY_W5500, IHEATER_ETH_PHY_ADDR, IHEATER_ETH_CS_PIN,
                             IHEATER_ETH_IRQ_PIN, IHEATER_ETH_RST_PIN, SPI2_HOST,
                             IHEATER_ETH_SCK_PIN, IHEATER_ETH_MISO_PIN, IHEATER_ETH_MOSI_PIN);

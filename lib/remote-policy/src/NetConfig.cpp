@@ -94,4 +94,27 @@ const char *ethConfigErrorMessage(EthConfigError e) {
   return "";
 }
 
+EthCardState ethCardState(bool link, bool up, bool staticWanted, bool staticApplied) {
+  if (!link) return EthCardState::NoCable;
+  if (!up) return EthCardState::WaitingForAddress;
+  if (!staticWanted) return EthCardState::ConnectedDhcp;
+  return staticApplied ? EthCardState::ConnectedStatic : EthCardState::ConnectedStaticNotApplied;
+}
+
+const char *ethCardStateSuffix(EthCardState s) {
+  switch (s) {
+    case EthCardState::NoCable:
+      return "No cable";
+    case EthCardState::WaitingForAddress:
+      return "Waiting for an address";
+    case EthCardState::ConnectedDhcp:
+      return "(DHCP)";
+    case EthCardState::ConnectedStatic:
+      return "(static)";
+    case EthCardState::ConnectedStaticNotApplied:
+      return "(DHCP: the static address could not be set)";
+  }
+  return "";
+}
+
 }  // namespace iheaterlink::policy

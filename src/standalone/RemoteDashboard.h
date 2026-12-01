@@ -45,7 +45,7 @@ function put(id,main,sub){const e=$(id);e.replaceChildren(String(main));if(sub)e
 function tone(id,t,text){const e=$(id);e.dataset.tone=t;e.textContent=text}
 function lines(id,list){$(id).replaceChildren(...list.map(m=>el("div",m)));$(id).classList.toggle("hidden",!list.length)}
 function applyStatus(s){const uart=s.output==="uart",i=(uart&&s.iheater&&typeof s.iheater==="object")?s.iheater:{},has=typeof i.state==="string";
-app.dataset.heating=!!s.heating;$("dot").classList.add("online");$("network").textContent=(s.wifiMode==="ap"?"Hotspot ":"")+s.ssid+" at "+s.ip;$("version").textContent="v"+s.firmwareVersion;
+app.dataset.heating=!!s.heating;$("dot").classList.add("online");$("network").textContent=s.network==="ethernet"?(s.ip&&s.ip!=="0.0.0.0"?"Ethernet at "+s.ip:"Ethernet: no link"):s.ethernetBuild&&s.network==="none"?"Ethernet: no link":(s.wifiMode==="ap"?"Hotspot ":"")+s.ssid+" at "+s.ip+(s.ethernetBuild?" (Ethernet down)":"");$("version").textContent="v"+s.firmwareVersion;
 $("state").textContent=s.heating?"Heating":"Stopped";
 const k=s.source==="klipper",mr=s.moonrakerState,up=mr==="ready";tone("source",!k?"idle":s.override?"warn":up?"ok":s.moonrakerError?"bad":"warn",!k?"Manual":s.override?"Klipper, overridden":up?"Klipper":mr==="connecting"?"Klipper connecting":mr==="klippy-not-ready"?"Klipper not ready":"Klipper offline");$("source").title=k&&s.heaterObject?s.heaterObject:"";
 $("ovrBox").classList.toggle("hidden",!s.override);if(s.override){const t=s.klipperTargetC;$("ovrNote").textContent=t===null||t===undefined?"Manual override, waiting for Klipper's target":t===0?"Manual override, Klipper wants off":"Manual override, Klipper wants "+t+" °C"}

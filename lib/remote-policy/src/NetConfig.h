@@ -21,4 +21,21 @@ EthConfigError parseEthStatic(const char *ip, const char *mask, const char *gate
 
 const char *ethConfigErrorMessage(EthConfigError e);
 
+// What the Ethernet card's state line says.
+enum class EthCardState : uint8_t {
+  NoCable,            // no link
+  WaitingForAddress,  // link, no address yet
+  ConnectedDhcp,
+  ConnectedStatic,
+  ConnectedStaticNotApplied,  // static wanted, but ETH.config failed: running on DHCP
+};
+
+// `staticWanted`: the saved mode is static. `staticApplied`: the static address
+// reached the network stack at boot.
+EthCardState ethCardState(bool link, bool up, bool staticWanted, bool staticApplied);
+
+// The state line without the address: "No cable", "Waiting for an address", or
+// the text that follows "Connected, <ip> ".
+const char *ethCardStateSuffix(EthCardState s);
+
 }  // namespace iheaterlink::policy
