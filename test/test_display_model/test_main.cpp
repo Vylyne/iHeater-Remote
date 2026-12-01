@@ -356,6 +356,41 @@ void test_fault_beats_setup() {
   TEST_ASSERT_EQUAL(Screen::Fault, buildDisplayView(in).screen);
 }
 
+void test_fault_and_secured_setup_alternate() {
+  DisplayInput in = setupMode();
+  in.apPassword = "abcdefghijkm";
+  in.hasFault = true;
+  in.faultName = "air thermistor open";
+  in.nowMs = 0;
+  TEST_ASSERT_EQUAL(Screen::Fault, buildDisplayView(in).screen);
+  in.nowMs = 4999;
+  TEST_ASSERT_EQUAL(Screen::Fault, buildDisplayView(in).screen);
+  in.nowMs = 5000;
+  const DisplayView v = buildDisplayView(in);
+  TEST_ASSERT_EQUAL(Screen::Setup, v.screen);
+  TEST_ASSERT_TRUE(v.showQr);
+  in.nowMs = 10000;
+  TEST_ASSERT_EQUAL(Screen::Fault, buildDisplayView(in).screen);
+}
+
+void test_lost_link_fault_secured_setup_shows_setup() {
+  DisplayInput in = setupMode();
+  in.apPassword = "abcdefghijkm";
+  in.iheaterLost = true;
+  in.hasFault = true;
+  in.faultName = "air thermistor open";
+  in.nowMs = 0;
+  TEST_ASSERT_EQUAL(Screen::Setup, buildDisplayView(in).screen);
+}
+
+void test_setup_qr_long_password_hidden() {
+  DisplayInput in = setupMode();
+  in.apPassword = "abcdefghijklm";  // 13 characters: too wide beside the QR
+  const DisplayView v = buildDisplayView(in);
+  TEST_ASSERT_TRUE(v.showQr);
+  assertRows(v, "Scan to join", "iHeater Remote 1A2B", "", "192.168.4.1");
+}
+
 void test_setup_qr() {
   const DisplayView v = buildDisplayView(setupMode());
   TEST_ASSERT_EQUAL(Screen::Setup, v.screen);
@@ -553,6 +588,9 @@ int main(int, char **) {
   RUN_TEST(test_fault_screen_rows);
   RUN_TEST(test_fault_hint_order);
   RUN_TEST(test_fault_beats_setup);
+  RUN_TEST(test_fault_and_secured_setup_alternate);
+  RUN_TEST(test_lost_link_fault_secured_setup_shows_setup);
+  RUN_TEST(test_setup_qr_long_password_hidden);
   RUN_TEST(test_setup_qr);
   RUN_TEST(test_setup_qr_shows_password);
   RUN_TEST(test_setup_no_fit_shows_text);

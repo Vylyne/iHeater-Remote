@@ -133,6 +133,11 @@ size_t wrapText(const char *text, size_t width, char out[][kLineChars], size_t m
 
 namespace {
 
+// Characters that fit right of the QR code (x 65 and on, 5 px per character).
+constexpr size_t kQrColumnChars = 12;
+// How long each of the fault and secured setup screens shows in turn.
+constexpr uint32_t kFaultSetupAlternateMs = 5000;
+
 const char *orEmpty(const char *s) { return s == nullptr ? "" : s; }
 
 void setRow(DisplayView &v, size_t row, const char *text) {
@@ -172,7 +177,8 @@ void buildSetup(const DisplayInput &in, DisplayView &v) {
   if (v.showQr) {
     setRow(v, 0, "Scan to join");
     const char *qrPw = orEmpty(in.apPassword);
-    if (strlen(qrPw) >= 8) setRow(v, 2, qrPw);  // for devices that can't scan
+    const size_t pwLen = strlen(qrPw);
+    if (pwLen >= 8 && pwLen <= kQrColumnChars) setRow(v, 2, qrPw);  // for devices that can't scan
     setRow(v, 3, in.apIp);
     return;
   }
@@ -257,7 +263,11 @@ void buildStatus(const DisplayInput &in, DisplayView &v) {
 
 DisplayView buildDisplayView(const DisplayInput &in) {
   DisplayView v;
-  if (in.hasFault && !in.iheaterLost)  // a lost link's fault is stale
+  const bool liveFault = in.hasFault && !in.iheaterLost;  // a lost link's fault is stale
+  const bool securedSetup = in.apMode && strlen(orEmpty(in.apPassword)) >= 8;
+  if (liveFault && securedSetup && (in.nowMs / kFaultSetupAlternateMs) % 2 == 1)
+    buildSetup(in, v);  // the owner must be able to read the password during a fault
+  else if (liveFault)
     buildFault(in, v);
   else if (in.apMode)
     buildSetup(in, v);

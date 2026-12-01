@@ -59,7 +59,7 @@ enum class LinkIcon : uint8_t { None, Wifi, WifiDown, Ethernet, EthernetDown };
 struct DisplayInput {
   bool apMode = false;
   const char *apSsid = "";
-  const char *apPassword = "";  // IHEATER_AP_PASSWORD
+  const char *apPassword = "";  // the running setup network's password; "" when open
   const char *apIp = "";
   bool qrFailed = false;  // the driver could not encode the QR: show the text layout
   bool wifiUp = false;  // station joined
@@ -86,6 +86,8 @@ struct DisplayInput {
   uint32_t timerRemainingS = 0;
   UpdateKind update = UpdateKind::None;
   int updatePct = -1;  // -1: unknown (the Remote's own OTA)
+  // millis(); alternates the fault and secured setup screens during a fault.
+  uint32_t nowMs = 0;
 };
 
 // One screen: up to four rows (lines[0] is the heading) and flags.
