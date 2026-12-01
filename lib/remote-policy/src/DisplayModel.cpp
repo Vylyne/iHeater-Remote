@@ -171,6 +171,8 @@ void buildSetup(const DisplayInput &in, DisplayView &v) {
   setRow(v, 1, in.apSsid);
   if (v.showQr) {
     setRow(v, 0, "Scan to join");
+    const char *qrPw = orEmpty(in.apPassword);
+    if (strlen(qrPw) >= 8) setRow(v, 2, qrPw);  // for devices that can't scan
     setRow(v, 3, in.apIp);
     return;
   }

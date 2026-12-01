@@ -364,6 +364,15 @@ void test_setup_qr() {
   assertRows(v, "Scan to join", "iHeater Remote 1A2B", "", "192.168.4.1");
 }
 
+void test_setup_qr_shows_password() {
+  DisplayInput in = setupMode();
+  in.apPassword = "abcdefghijkm";
+  const DisplayView v = buildDisplayView(in);
+  TEST_ASSERT_TRUE(v.showQr);
+  TEST_ASSERT_EQUAL_STRING("WIFI:T:WPA;S:iHeater Remote 1A2B;P:abcdefghijkm;;", v.qrPayload);
+  assertRows(v, "Scan to join", "iHeater Remote 1A2B", "abcdefghijkm", "192.168.4.1");
+}
+
 void test_setup_no_fit_shows_text() {
   DisplayInput in = setupMode();
   in.apPassword = "0123456789012345678901234567890123456789";
@@ -545,6 +554,7 @@ int main(int, char **) {
   RUN_TEST(test_fault_hint_order);
   RUN_TEST(test_fault_beats_setup);
   RUN_TEST(test_setup_qr);
+  RUN_TEST(test_setup_qr_shows_password);
   RUN_TEST(test_setup_no_fit_shows_text);
   RUN_TEST(test_setup_qr_failed_shows_text);
   RUN_TEST(test_setup_beats_pairing);

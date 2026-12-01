@@ -176,6 +176,9 @@ void drawQrScreen(const DisplayView &v, int dx, int dy) {
   s_u8g2.drawUTF8(tx, 2 + dy, v.lines[0]);
   drawWrapped(v.lines[1], tx, 14 + dy, kSideWidth, 3);
   s_u8g2.setFont(kSmallFont);
+  // The setup password (empty for an open network): 12 x 5 px = 60 px from
+  // x = 65 + dx with dx <= 3, so it ends at x 128 at most.
+  s_u8g2.drawUTF8(tx, 40 + dy, v.lines[2]);
   s_u8g2.drawUTF8(tx, 50 + dy, v.lines[3]);
 }
 
